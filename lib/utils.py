@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
-from collections import OrderedDict
 
 import yaml
 
@@ -85,8 +86,7 @@ def load_jsonl(path: str) -> List[Dict[str, Any]]:
 def output_jsonl(path: str, rows: Iterable[Dict[str, Any]], append: bool = False) -> None:
     mode = "a" if append else "w"
     with open(path, mode, encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
 
 
 def safe_json_loads(text: str) -> Optional[Any]:
@@ -133,6 +133,17 @@ def load_api_key(provider: str, path: str = ".apikeys.yaml") -> dict:
 # -----------------------------
 # Dataset handling
 # -----------------------------
+def load_dataset(path: str, language: str) -> List[Dict[str, Any]]:
+    examples = load_jsonl(path)
+
+    if language.lower() == "kalamang":
+        for example in examples:
+            if "src" not in example and "seg" in example:
+                example["src"] = re.sub(r"[-=∼]", "", example["seg"])
+
+    return examples
+
+
 def get_langpairs(language):
     if language.lower() == "kalamang":
         return ["ek", "ke"]

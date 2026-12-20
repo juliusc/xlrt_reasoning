@@ -290,7 +290,7 @@ def main():
         Path(args.examples_path) if args.examples_path else language_data_dir / f"examples_{args.split}.jsonl"
     )
 
-    examples = utils.load_jsonl(str(examples_path))
+    examples = utils.load_dataset(str(examples_path), language)
 
     if args.mode == "translation":
         required_fields = ("src", "eng")
