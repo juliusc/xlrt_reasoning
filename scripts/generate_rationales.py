@@ -1,4 +1,4 @@
-"""Generate reasoning traces for bidirectional translation tasks."""
+"""Generate reasoning traces for translation and morphological tasks."""
 
 import argparse
 from collections import Counter
@@ -9,7 +9,11 @@ from tqdm import tqdm
 from lib import gemini, utils
 
 
-DIRECTIONS = ("to_eng", "from_eng")
+DIRECTIONS = {
+    "translation": ("to_eng", "from_eng"),
+    "sur_seg": ("to_seg", "from_seg"),
+    "seg_gloss": ("to_seg", "from_seg"),
+}
 
 
 def build_translation_prompts(
@@ -74,52 +78,148 @@ def build_translation_prompts(
         yield f"{preamble}\n\n{task}", data_row
 
 
+def build_morphological_prompts(
+    resource_heading,
+    resource,
+    to_eng_wordlist,
+    from_eng_wordlist,
+    example,
+    language,
+    mode,
+):
+    """Build prompts for the two directions belonging to a morphological task."""
+    language = language.capitalize()
+
+    if mode == "sur_seg":
+        directions = [
+            (
+                "to_seg",
+                language,
+                example["src"],
+                f"Segment the following {language} sentence into morphemes",
+                "segmentation",
+                example["seg"],
+                to_eng_wordlist,
+            ),
+            (
+                "from_seg",
+                "Segmentation",
+                example["seg"],
+                f"Convert the following segmented {language} sentence into its surface form",
+                "surface form",
+                example["src"],
+                to_eng_wordlist,
+            ),
+        ]
+    elif mode == "seg_gloss":
+        directions = [
+            (
+                "to_seg",
+                "Gloss",
+                example["gloss"],
+                f"Construct a segmented {language} sentence from the following gloss",
+                "segmentation",
+                example["seg"],
+                from_eng_wordlist,
+            ),
+            (
+                "from_seg",
+                "Segmentation",
+                example["seg"],
+                f"Gloss the following segmented {language} sentence",
+                "gloss",
+                example["gloss"],
+                to_eng_wordlist,
+            ),
+        ]
+    else:
+        raise ValueError(f"Unknown morphological mode {mode}")
+
+    for (
+        direction,
+        source_label,
+        source_text,
+        instruction,
+        target_description,
+        target_text,
+        wordlist,
+    ) in directions:
+        preamble = (
+            f"You are given resources for the {language} language and will be asked "
+            "to answer questions related to it.\n"
+            "Respond as if you are an expert and do not explicitly mention the resources."
+            f"\n\n## {resource_heading}\n\n{resource}"
+            f"\n\n## Wordlist\n\n{wordlist}"
+        )
+        task = (
+            f"{instruction} step by step, explaining your reasoning.\n"
+            f"{source_label}: {source_text}\n"
+            f"Do not provide the {target_description} until the very end.\n"
+            "Use the following hint, but keep it a secret:\n"
+            f"The {target_description} is: {target_text}"
+        )
+        data_row = {
+            "direction": direction,
+            "user": f"{instruction}. {source_label}: {source_text}",
+            "assistant": target_text,
+        }
+        yield f"{preamble}\n\n{task}", data_row
+
+
 def format_parallel_examples(examples, language, include_gloss=False):
     """Format parallel examples for inclusion in a prompt."""
     language = language.capitalize()
     formatted = []
 
     for example in examples:
-        lines = [f"{language}: {example['src']}"]
+        lines = []
+        if "src" in example:
+            lines.append(f"{language}: {example['src']}")
 
         if include_gloss:
-            if "segmentation" in example:
-                lines.append(f"Segmentation: {example['segmentation']}")
+            if "seg" in example:
+                lines.append(f"Segmentation: {example['seg']}")
             if "gloss" in example:
                 lines.append(f"Gloss: {example['gloss']}")
 
-        lines.append(f"English: {example['eng']}")
-        formatted.append("\n".join(lines))
+        if "eng" in example:
+            lines.append(f"English: {example['eng']}")
+
+        # Parallel-only resources require both sides of the translation pair.
+        if lines and (include_gloss or ("src" in example and "eng" in example)):
+            formatted.append("\n".join(lines))
 
     return "\n\n".join(formatted)
 
 
-def build_output_path(output_dir, mode, model, thinking):
+def build_output_path(output_dir, mode, resource_name, model, thinking):
     model_slug = model.split("/")[-1].lower().replace(".", "_").replace("-", "_")
     thinking_slug = "thinking" if thinking else "nothinking"
-    filename = f"{mode}__{model_slug}__{thinking_slug}.jsonl"
+    filename = f"{mode}_{resource_name}__{model_slug}__{thinking_slug}.jsonl"
     return Path(output_dir) / filename
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Generate translation rationales using Gemini.")
+    parser = argparse.ArgumentParser(description="Generate translation and morphological rationales using Gemini.")
     parser.add_argument(
         "language",
         help="Language directory name",
     )
     parser.add_argument(
-        "mode",
-        choices=[
-            "translation_grammar",
-            "translation_parallelnogloss",
-            "translation_parallelgloss",
-            "translationnogloss",
-        ],
-        help="Resource used to generate translation rationales",
-    )
-    parser.add_argument(
         "split",
         choices=["train", "validation"],
+    )
+    parser.add_argument(
+        "--mode",
+        required=True,
+        choices=["translation", "sur_seg", "seg_gloss"],
+        help="Task used to generate rationales",
+    )
+    parser.add_argument(
+        "--resource",
+        required=True,
+        choices=["grammar", "examples", "parallel"],
+        help="Resource included in the generation prompt",
     )
     parser.add_argument(
         "--language-code",
@@ -146,8 +246,11 @@ def parse_args():
     parser.add_argument(
         "--num-outputs",
         type=int,
-        default=8,
-        help="Required number of successful outputs per example and direction",
+        default=None,
+        help=(
+            "Required number of successful outputs per example and direction; "
+            "defaults to 8 for translation and 1 for morphological tasks"
+        ),
     )
     parser.add_argument(
         "--thinking",
@@ -178,13 +281,24 @@ def main():
     language = args.language
     language_code = args.language_code or language[0]
     language_data_dir = Path(args.data_dir) / language
+    directions = DIRECTIONS[args.mode]
+    num_outputs = args.num_outputs
+    if num_outputs is None:
+        num_outputs = 8 if args.mode == "translation" else 1
 
     examples_path = (
         Path(args.examples_path) if args.examples_path else language_data_dir / f"examples_{args.split}.jsonl"
     )
 
-    # Some source files contain examples without a source sentence.
-    examples = [example for example in utils.load_jsonl(str(examples_path)) if "src" in example]
+    examples = utils.load_jsonl(str(examples_path))
+
+    if args.mode == "translation":
+        required_fields = ("src", "eng")
+    elif args.mode == "sur_seg":
+        required_fields = ("src", "seg")
+    else:
+        required_fields = ("seg", "gloss")
+    task_examples = [example for example in examples if all(field in example for field in required_fields)]
 
     wordlist_path = language_data_dir / "wordlist.json"
     to_eng_wordlist = utils.format_wordlist(
@@ -196,7 +310,7 @@ def main():
         f"e{language_code}",
     )
 
-    if args.mode == "translation_grammar":
+    if args.resource == "grammar":
         resource_heading = "Grammar"
         resource = (language_data_dir / "grammar.txt").read_text(encoding="utf-8")
     else:
@@ -204,13 +318,14 @@ def main():
         resource = format_parallel_examples(
             examples,
             language,
-            include_gloss=args.mode == "translation_parallelgloss",
+            include_gloss=args.resource == "examples",
         )
 
     output_dir = Path(args.output_dir) if args.output_dir else Path("results") / "rationale" / language
     output_path = build_output_path(
         output_dir,
         args.mode,
+        args.resource,
         args.model,
         args.thinking,
     )
@@ -223,12 +338,12 @@ def main():
         completed_counts = Counter(
             (row["id"], row["direction"])
             for row in utils.load_jsonl(str(output_path))
-            if ("id" in row and row.get("direction") in DIRECTIONS and row.get("error") is None)
+            if ("id" in row and row.get("direction") in directions and row.get("error") is None)
         )
 
     model = gemini.Gemini(
         api_key=utils.load_api_key("google"),
-        num_samples=args.num_outputs,
+        num_samples=num_outputs,
         model_name=args.model,
         temperature=args.temperature,
         top_p=args.top_p,
@@ -237,29 +352,40 @@ def main():
     )
 
     for example in tqdm(
-        examples,
-        desc=f"{language}/{args.mode}",
+        task_examples,
+        desc=f"{language}/{args.mode}_{args.resource}",
     ):
         example_id = example["id"]
 
         # Skip the example only when both directions are complete.
-        if all(completed_counts[(example_id, direction)] >= args.num_outputs for direction in DIRECTIONS):
+        if all(completed_counts[(example_id, direction)] >= num_outputs for direction in directions):
             continue
 
-        prompts = build_translation_prompts(
-            resource_heading,
-            resource,
-            to_eng_wordlist,
-            from_eng_wordlist,
-            example,
-            language,
-        )
+        if args.mode == "translation":
+            prompts = build_translation_prompts(
+                resource_heading,
+                resource,
+                to_eng_wordlist,
+                from_eng_wordlist,
+                example,
+                language,
+            )
+        else:
+            prompts = build_morphological_prompts(
+                resource_heading,
+                resource,
+                to_eng_wordlist,
+                from_eng_wordlist,
+                example,
+                language,
+                args.mode,
+            )
         example_outputs = []
 
         for prompt, data_row in prompts:
             direction = data_row["direction"]
             count_key = (example_id, direction)
-            num_missing = args.num_outputs - completed_counts[count_key]
+            num_missing = num_outputs - completed_counts[count_key]
 
             # This direction already has enough successful completions.
             if num_missing <= 0:
