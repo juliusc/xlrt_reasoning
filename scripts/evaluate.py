@@ -1,5 +1,7 @@
 import argparse
+import json
 import re
+import unicodedata
 from pathlib import Path
 from statistics import mean, pstdev
 
@@ -9,7 +11,22 @@ import sacrebleu
 from lib import utils
 
 
+def normalize_unicode(s):
+    # Gemini sometimes returns literal "\uXXXX" sequences as text.
+    # Decode only those sequences without altering existing Unicode text.
+    s = re.sub(
+        r"(?:\\u[0-9a-fA-F]{4})+",
+        lambda match: json.loads(f'"{match.group()}"'),
+        s,
+    )
+
+    # Make precomposed and decomposed representations comparable.
+    return unicodedata.normalize("NFC", s)
+
+
 def clean(s):
+    s = normalize_unicode(s)
+
     # Models tend to output clitic markers "=" when translating English -> Kalamang.
     s = re.sub(r"[=-]", "", s)
     s = s.lower()
@@ -54,9 +71,17 @@ def evaluate_file(predictions_path, gold_path, direction):
                 continue
 
             translation = translations[run_index]
+            if translation is None:
+                errors = pred.get("errors") or []
+                error = errors[run_index] if run_index < len(errors) else "UNKNOWN_ERROR"
+                print(f"Skipping prediction in {predictions_path}, id={example['id']}, run={run_index + 1}: {error}")
+                continue
             if not translation:
                 print(f"Empty prediction in {predictions_path}, id={example['id']}, run={run_index + 1}")
-                # raise ValueError(f"Empty prediction in {predictions_path}, id={example['id']}, run={run_index + 1}")
+                # raise ValueError(
+                #     f"Empty prediction in {predictions_path}, "
+                #     f"id={example['id']}, run={run_index + 1}"
+                # )
 
             hyps.append(clean(translation))
             refs.append(clean(example[target_field]))
@@ -65,7 +90,11 @@ def evaluate_file(predictions_path, gold_path, direction):
             raise ValueError(f"No predictions matched {gold_path} for run {run_index + 1}")
 
         # word_order=2 enables word n-grams, i.e. chrF++.
-        chrf = sacrebleu.corpus_chrf(hyps, [refs], word_order=2)
+        chrf = sacrebleu.corpus_chrf(
+            hyps,
+            [refs],
+            word_order=2,
+        )
         scores.append(chrf.score)
         evaluated_counts.append(len(hyps))
 
@@ -95,7 +124,11 @@ def evaluate_directory(input_dir, data_dir):
         if not gold_path.exists():
             raise FileNotFoundError(f"Gold file not found: {gold_path}")
 
-        result = evaluate_file(predictions_path, gold_path, direction)
+        result = evaluate_file(
+            predictions_path,
+            gold_path,
+            direction,
+        )
 
         # Example filename: gemini_parallel_nothinking.jsonl
         match = re.match(
@@ -124,7 +157,15 @@ def evaluate_directory(input_dir, data_dir):
             }
         )
 
-    table = pd.DataFrame(rows).sort_values(["Language", "Dir", "Model", "Prompt", "Thinking"])
+    table = pd.DataFrame(rows).sort_values(
+        [
+            "Language",
+            "Dir",
+            "Model",
+            "Prompt",
+            "Thinking",
+        ]
+    )
 
     with pd.option_context(
         "display.max_rows",
@@ -149,9 +190,14 @@ def evaluate_directory(input_dir, data_dir):
 
 def main():
     parser = argparse.ArgumentParser(description="Evaluate all translation outputs with chrF++")
-    parser.add_argument("input_dir", help="Root directory containing prediction files, e.g. output/icl")
     parser.add_argument(
-        "--data-dir", default="data", help="Directory containing language gold-data folders (default: data)"
+        "input_dir",
+        help="Root directory containing prediction files, e.g. output/icl",
+    )
+    parser.add_argument(
+        "--data-dir",
+        default="data",
+        help=("Directory containing language gold-data folders (default: data)"),
     )
     args = parser.parse_args()
 

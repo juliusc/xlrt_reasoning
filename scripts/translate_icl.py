@@ -117,14 +117,16 @@ def main():
                 if example["id"] in completed_ids:
                     continue
                 prompt = build_prompt(src_lang, tgt_lang, example["src"], resource, wordlist)
-                translations, reasonings = g.query(prompt)
+                translations, reasonings, errors = g.query(prompt)
 
                 row = {
                     "id": example["id"],
                     "src": example["src"],
                     "translations": translations,
                     "reasonings": reasonings,
+                    "errors": errors,
                 }
+
                 utils.output_jsonl(output_path, [row], append=True)
 
 

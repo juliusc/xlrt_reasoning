@@ -71,12 +71,27 @@ class Gemini:
                 response_modalities=["TEXT"],
                 seed=self.seed,
                 safety_settings=[
-                    types.SafetySetting(category="HARM_CATEGORY_HATE_SPEECH", threshold="OFF"),
-                    types.SafetySetting(category="HARM_CATEGORY_DANGEROUS_CONTENT", threshold="OFF"),
-                    types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="OFF"),
-                    types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="OFF"),
+                    types.SafetySetting(
+                        category="HARM_CATEGORY_HATE_SPEECH",
+                        threshold="OFF",
+                    ),
+                    types.SafetySetting(
+                        category="HARM_CATEGORY_DANGEROUS_CONTENT",
+                        threshold="OFF",
+                    ),
+                    types.SafetySetting(
+                        category="HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                        threshold="OFF",
+                    ),
+                    types.SafetySetting(
+                        category="HARM_CATEGORY_HARASSMENT",
+                        threshold="OFF",
+                    ),
                 ],
-                thinking_config=types.ThinkingConfig(include_thoughts=True, thinking_budget=self.thinking_budget),
+                thinking_config=types.ThinkingConfig(
+                    include_thoughts=True,
+                    thinking_budget=self.thinking_budget,
+                ),
             )
 
             # Generate content using the non-streaming method
@@ -90,11 +105,17 @@ class Gemini:
             results = []
             if response and response.candidates:
                 for candidate in response.candidates:
-                    finish_reason = candidate.finish_reason
+                    finish_reason = getattr(
+                        candidate.finish_reason,
+                        "value",
+                        candidate.finish_reason,
+                    )
 
-                    # Throw error if the token generation didn't reach a natural stopping point
-                    if finish_reason.value != "STOP":
-                        raise Exception(f"Error: {str(finish_reason)}")
+                    if finish_reason in ["MAX_TOKENS", "PROHIBITED_CONTENT"]:
+                        results.append((None, None, finish_reason))
+                        continue
+                    if finish_reason not in [None, "STOP"]:
+                        raise Exception(f"Error: generation finished with {finish_reason}")
 
                     # Parse text and reasoning from this candidate's parts
                     text_parts = []
@@ -106,7 +127,7 @@ class Gemini:
                             elif part.text:
                                 text_parts.append(part.text)
 
-                    results.append(("".join(text_parts), reasoning_text))
+                    results.append(("".join(text_parts), reasoning_text, None))
 
             return zip(*results)
         else:
@@ -120,10 +141,22 @@ class Gemini:
                     response_modalities=["TEXT"],
                     seed=sample_index,
                     safety_settings=[
-                        types.SafetySetting(category="HARM_CATEGORY_HATE_SPEECH", threshold="OFF"),
-                        types.SafetySetting(category="HARM_CATEGORY_DANGEROUS_CONTENT", threshold="OFF"),
-                        types.SafetySetting(category="HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold="OFF"),
-                        types.SafetySetting(category="HARM_CATEGORY_HARASSMENT", threshold="OFF"),
+                        types.SafetySetting(
+                            category="HARM_CATEGORY_HATE_SPEECH",
+                            threshold="OFF",
+                        ),
+                        types.SafetySetting(
+                            category="HARM_CATEGORY_DANGEROUS_CONTENT",
+                            threshold="OFF",
+                        ),
+                        types.SafetySetting(
+                            category="HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                            threshold="OFF",
+                        ),
+                        types.SafetySetting(
+                            category="HARM_CATEGORY_HARASSMENT",
+                            threshold="OFF",
+                        ),
                     ],
                     thinking_config=types.ThinkingConfig(
                         include_thoughts=True,
@@ -140,7 +173,11 @@ class Gemini:
                     raise GeminiBatchError(str(exc), results) from exc
 
                 if not response.candidates:
-                    prompt_feedback = getattr(response, "prompt_feedback", None)
+                    prompt_feedback = getattr(
+                        response,
+                        "prompt_feedback",
+                        None,
+                    )
                     raise GeminiBatchError(
                         f"Error: response contained no candidates. Prompt feedback: {prompt_feedback}",
                         results,
@@ -148,14 +185,20 @@ class Gemini:
 
                 candidate = response.candidates[0]
                 finish_reason = candidate.finish_reason
-                finish_reason = getattr(finish_reason, "value", finish_reason)
+                finish_reason = getattr(
+                    finish_reason,
+                    "value",
+                    finish_reason,
+                )
 
-                if finish_reason in ["MAX_TOKENS"]:
-                    results.append(("MAX_TOKENS", None))
-                elif finish_reason in ["PROHIBITED_CONTENT"]:
-                    results.append(("PROHIBITED_CONTENT", None))
-                elif finish_reason not in [None, "STOP"]:
-                    raise GeminiBatchError(f"Error: generation finished with {finish_reason}", results)
+                if finish_reason in ["MAX_TOKENS", "PROHIBITED_CONTENT"]:
+                    results.append((None, None, finish_reason))
+                    continue
+                if finish_reason not in [None, "STOP"]:
+                    raise GeminiBatchError(
+                        f"Error: generation finished with {finish_reason}",
+                        results,
+                    )
 
                 # Parse text and reasoning from this candidate's parts
                 text_parts = []
@@ -169,6 +212,6 @@ class Gemini:
                             text_parts.append(part.text)
 
                 reasoning_text = "".join(thought_parts).strip() or None
-                results.append(("".join(text_parts), reasoning_text))
+                results.append(("".join(text_parts), reasoning_text, None))
 
         return zip(*results)
