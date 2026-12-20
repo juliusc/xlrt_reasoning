@@ -1,0 +1,162 @@
+import argparse
+import re
+from pathlib import Path
+from statistics import mean, pstdev
+
+import pandas as pd
+import sacrebleu
+
+from lib import utils
+
+
+def clean(s):
+    # Models tend to output clitic markers "=" when translating English -> Kalamang.
+    s = re.sub(r"[=-]", "", s)
+    s = s.lower()
+
+    # Deal with leaked thinking by extracting the answer.
+    if len(s) > 200:
+        return s.split("\n")[-1]
+
+    return s
+
+
+def evaluate_file(predictions_path, gold_path, direction):
+    preds = utils.load_jsonl(predictions_path)
+    gold = utils.load_jsonl(gold_path)
+
+    pred_lookup = {p["id"]: p for p in preds}
+
+    # ek/em: English -> target language, so the reference is in "src".
+    # ke/me: target language -> English, so the reference is in "eng".
+    target_field = "eng" if direction.endswith("e") else "src"
+
+    num_runs = max(
+        (len(p.get("translations", [])) for p in preds),
+        default=0,
+    )
+    if num_runs == 0:
+        raise ValueError(f"No translations found in {predictions_path}")
+
+    scores = []
+    evaluated_counts = []
+
+    for run_index in range(num_runs):
+        hyps, refs = [], []
+
+        for example in gold:
+            pred = pred_lookup.get(example["id"])
+            if pred is None:
+                continue
+
+            translations = pred["translations"]
+            if run_index >= len(translations):
+                continue
+
+            translation = translations[run_index]
+            if not translation:
+                print(f"Empty prediction in {predictions_path}, id={example['id']}, run={run_index + 1}")
+                # raise ValueError(f"Empty prediction in {predictions_path}, id={example['id']}, run={run_index + 1}")
+
+            hyps.append(clean(translation))
+            refs.append(clean(example[target_field]))
+
+        if not hyps:
+            raise ValueError(f"No predictions matched {gold_path} for run {run_index + 1}")
+
+        # word_order=2 enables word n-grams, i.e. chrF++.
+        chrf = sacrebleu.corpus_chrf(hyps, [refs], word_order=2)
+        scores.append(chrf.score)
+        evaluated_counts.append(len(hyps))
+
+    return {
+        "N": max(evaluated_counts),
+        "Runs": len(scores),
+        "chrF++": mean(scores),
+        "Std": pstdev(scores) if len(scores) > 1 else 0.0,
+    }
+
+
+def evaluate_directory(input_dir, data_dir):
+    input_dir = Path(input_dir)
+    data_dir = Path(data_dir)
+    rows = []
+
+    prediction_files = sorted(input_dir.rglob("*.jsonl"))
+    if not prediction_files:
+        raise FileNotFoundError(f"No .jsonl files found under {input_dir}")
+
+    for predictions_path in prediction_files:
+        direction = predictions_path.parts[-2]
+        language = predictions_path.parts[-3]
+
+        gold_path = data_dir / language / "examples_test.jsonl"
+
+        if not gold_path.exists():
+            raise FileNotFoundError(f"Gold file not found: {gold_path}")
+
+        result = evaluate_file(predictions_path, gold_path, direction)
+
+        # Example filename: gemini_parallel_nothinking.jsonl
+        match = re.match(
+            r"(?P<model>.+)_(?P<prompt>examples|grammar|parallel)_"
+            r"(?P<thinking>thinking|nothinking)$",
+            predictions_path.stem,
+        )
+        metadata = (
+            match.groupdict()
+            if match
+            else {
+                "model": predictions_path.stem,
+                "prompt": "",
+                "thinking": "",
+            }
+        )
+
+        rows.append(
+            {
+                "Language": language,
+                "Dir": direction,
+                "Model": metadata["model"],
+                "Prompt": metadata["prompt"],
+                "Thinking": metadata["thinking"],
+                **result,
+            }
+        )
+
+    table = pd.DataFrame(rows).sort_values(["Language", "Dir", "Model", "Prompt", "Thinking"])
+
+    with pd.option_context(
+        "display.max_rows",
+        None,
+        "display.max_columns",
+        None,
+        "display.width",
+        160,
+    ):
+        print(
+            table.to_string(
+                index=False,
+                formatters={
+                    "chrF++": "{:.2f}".format,
+                    "Std": "{:.2f}".format,
+                },
+            )
+        )
+
+    return table
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Evaluate all translation outputs with chrF++")
+    parser.add_argument("input_dir", help="Root directory containing prediction files, e.g. output/icl")
+    parser.add_argument(
+        "--data-dir", default="data", help="Directory containing language gold-data folders (default: data)"
+    )
+    args = parser.parse_args()
+
+    evaluate_directory(args.input_dir, args.data_dir)
+
+
+if __name__ == "__main__":
+    main()
