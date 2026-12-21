@@ -321,7 +321,7 @@ def main():
             include_gloss=args.resource == "examples",
         )
 
-    output_dir = Path(args.output_dir) if args.output_dir else Path("results") / "rationale" / language
+    output_dir = Path(args.output_dir) if args.output_dir else Path("output") / "rationale" / args.split / language
     output_path = build_output_path(
         output_dir,
         args.mode,
