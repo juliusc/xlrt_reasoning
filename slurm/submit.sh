@@ -19,15 +19,15 @@ fi
 mkdir -p -- "$output_dir"
 output_dir=$(cd -- "$output_dir" && pwd)
 
-# Store SLURM logs underneath the requested output/work directory.
-log_dir="$output_dir/logs"
-mkdir -p -- "$log_dir"
-
 # Example: command_generating_script_20261222-153045.txt
 generator_basename=$(basename -- "$generator")
 script_name=${generator_basename%.*}
 timestamp=$(date +%Y%m%d-%H%M%S)
 commands_file="$output_dir/${script_name}_${timestamp}.txt"
+
+# Store SLURM logs underneath the requested output/work directory.
+log_dir="$output_dir/logs/${script_name}_${timestamp}"
+mkdir -p -- "$log_dir"
 
 if ! bash "$generator" > "$commands_file"; then
     rm -f -- "$commands_file"
