@@ -68,7 +68,7 @@ class VLLMClient:
         tensor_parallel_size: int | None,
         gpu_memory_utilization: float,
     ) -> None:
-        from lib.vllm_local import LocalVLLM
+        from .vllm import LocalVLLM
 
         self._client = LocalVLLM(
             model_name=model_name,
