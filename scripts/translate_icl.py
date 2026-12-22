@@ -1,9 +1,20 @@
 import argparse
 from pathlib import Path
 
-from lib import gemini, utils
-from openai import OpenAI
+from lib import utils
+from lib.client import create_client
 from tqdm import tqdm
+
+
+PROMPT_TOKEN_HEADROOM = 4096
+
+
+def count_resource_tokens(resource: str, model_name: str) -> int:
+    """Tokenize the resource without initializing the full vLLM engine."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    return len(tokenizer.encode(resource, add_special_tokens=False))
 
 
 def build_prompt(
@@ -29,33 +40,60 @@ def build_prompt(
 
 
 def build_output_path(
-    output_dir: str, language: str, language_pair: str, model: str, resource: str, thinking: bool
+    output_dir: str | Path,
+    language: str,
+    language_pair: str,
+    model: str,
+    resource: str,
+    thinking: bool,
 ) -> Path:
-    if model.startswith("Qwen"):
+    model_name = model.rstrip("/").split("/")[-1]
+    if model_name.lower().startswith("qwen"):
         model_str = "qwen"
     elif model.startswith("gemini"):
         model_str = "gemini"
+    else:
+        model_str = model_name.lower().replace(".", "_").replace("-", "_")
 
-    output_subdir = output_dir / language / language_pair
+    output_subdir = Path(output_dir) / language / language_pair
     thinking_str = "thinking" if thinking else "nothinking"
     filename = f"{model_str}_{resource}_{thinking_str}.jsonl"
     return output_subdir / filename
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Translate sentences using vLLM or Gemini")
+    parser = argparse.ArgumentParser(description="Translate sentences using local vLLM or Gemini")
     parser.add_argument("language", help="kalamang, fwe, or moloko")
     parser.add_argument("resource", help="'grammar', 'examples', 'parallel', or 'none'")
     parser.add_argument("--output_dir", type=str, default="output", help="Output directory")
     parser.add_argument("--data_dir", default="data/", help="Data directory")
-    parser.add_argument("--model", default="gemini-2.5-flash", help="Model name")
+    parser.add_argument("--model", default="gemini-2.5-flash", help="Gemini name, HF model name, or local model path")
     parser.add_argument("--no-wordlist", action="store_true", help="Disable wordlist")
     parser.add_argument("--thinking", action="store_true", help="Enable chain-of-thought reasoning")
     parser.add_argument("--num_outputs", type=int, default=3, help="Number of outputs")
     parser.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
     parser.add_argument("--max_tokens", type=int, default=2048, help="Maximum tokens to generate")
     parser.add_argument("--top_p", type=float, default=0.95, help="Top-p (nucleus) sampling")
-    parser.add_argument("--timeout", type=float, default=600 * 3, help="Request timeout in seconds")
+    parser.add_argument("--timeout", type=float, default=600 * 3, help="Gemini request timeout in seconds")
+    parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
+    parser.add_argument(
+        "--max_model_len",
+        type=int,
+        default=200_000,
+        help="Minimum local context length; increased automatically for long resources",
+    )
+    parser.add_argument(
+        "--tensor_parallel_size",
+        type=int,
+        default=None,
+        help="Local vLLM tensor parallel size; defaults to all visible CUDA GPUs",
+    )
+    parser.add_argument(
+        "--gpu_memory_utilization",
+        type=float,
+        default=0.9,
+        help="Fraction of GPU memory reserved for local vLLM",
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir) / "icl"
@@ -74,11 +112,26 @@ def main():
     else:
         raise ValueError(f"Unknown resource {args.resource}")
 
-    test_examples = utils.load_jsonl(f"data/{args.language}/examples_test.jsonl")
+    resource_token_count = None
+    if not args.model.startswith("gemini-"):
+        resource_token_count = count_resource_tokens(resource, args.model)
+        required_model_len = resource_token_count + PROMPT_TOKEN_HEADROOM + args.max_tokens
+        # Round up to a 1024-token boundary for a small amount of extra headroom.
+        required_model_len = ((required_model_len + 1023) // 1024) * 1024
+        args.max_model_len = max(args.max_model_len, required_model_len)
+        utils.cprint(
+            f"Resource: {resource_token_count:,} tokens; local max_model_len={args.max_model_len:,}",
+            "yellow",
+        )
+
+    test_examples = utils.load_jsonl(data_dir / "examples_test.jsonl")
+
+    # The client is initialized lazily, but at most once across language pairs.
+    client = None
 
     for langpair in utils.get_langpairs(args.language):
         prepared_test_examples = utils.prepare_examples_for_translation(test_examples, langpair)
-        wordlist = utils.format_wordlist(data_dir / "wordlist.json", langpair)
+        wordlist = None if args.no_wordlist else utils.format_wordlist(data_dir / "wordlist.json", langpair)
 
         output_path = build_output_path(output_dir, args.language, langpair, args.model, args.resource, args.thinking)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,38 +149,41 @@ def main():
         utils.cprint(f"  Thinking:          {'on' if args.thinking else 'off'}", "green" if args.thinking else "orange")
         utils.cprint("=== Sampling ===", "bold")
         utils.cprint(f"  temperature={args.temperature}", "yellow")
+        utils.cprint(f"  top_p={args.top_p}", "yellow")
         utils.cprint(f"  max_tokens={args.max_tokens}", "yellow")
 
         completed_ids = set()
         if output_path.exists():
             completed_ids = {ex["id"] for ex in utils.load_jsonl(output_path)}
+        for example in tqdm(prepared_test_examples, desc=langpair):
+            if example["id"] in completed_ids:
+                continue
 
-        if args.model.startswith("gemini-"):
-            g = gemini.Gemini(
-                api_key=utils.load_api_key("google"),
-                model_name=args.model,
-                num_samples=args.num_outputs,
-                temperature=args.temperature,
-                top_p=args.top_p,
-                max_tokens=args.max_tokens,
-                thinking_budget=-1 if args.thinking else 0,
-            )
+            prompt = build_prompt(src_lang, tgt_lang, example["src"], resource, wordlist)
+            if client is None:
+                client = create_client(
+                    args.model,
+                    num_samples=args.num_outputs,
+                    temperature=args.temperature,
+                    top_p=args.top_p,
+                    max_tokens=args.max_tokens,
+                    thinking=args.thinking,
+                    timeout=args.timeout,
+                    max_model_len=args.max_model_len,
+                    seed=args.seed,
+                    tensor_parallel_size=args.tensor_parallel_size,
+                    gpu_memory_utilization=args.gpu_memory_utilization,
+                )
 
-            for example in tqdm(prepared_test_examples):
-                if example["id"] in completed_ids:
-                    continue
-                prompt = build_prompt(src_lang, tgt_lang, example["src"], resource, wordlist)
-                translations, reasonings, errors = g.query(prompt)
-
-                row = {
-                    "id": example["id"],
-                    "src": example["src"],
-                    "translations": translations,
-                    "reasonings": reasonings,
-                    "errors": errors,
-                }
-
-                utils.output_jsonl(output_path, [row], append=True)
+            translations, reasonings, errors = client.generate([prompt])[0]
+            row = {
+                "id": example["id"],
+                "src": example["src"],
+                "translations": translations,
+                "reasonings": reasonings,
+                "errors": errors,
+            }
+            utils.output_jsonl(output_path, [row], append=True)
 
 
 if __name__ == "__main__":

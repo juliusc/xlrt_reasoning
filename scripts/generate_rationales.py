@@ -6,7 +6,8 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from lib import gemini, utils
+from lib import utils
+from lib.client import create_client
 
 
 DIRECTIONS = {
@@ -14,6 +15,16 @@ DIRECTIONS = {
     "sur_seg": ("to_seg", "from_seg"),
     "seg_gloss": ("to_seg", "from_seg"),
 }
+
+PROMPT_TOKEN_HEADROOM = 4096
+
+
+def count_resource_tokens(resource: str, model_name: str) -> int:
+    """Tokenize the resource without initializing the full vLLM engine."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    return len(tokenizer.encode(resource, add_special_tokens=False))
 
 
 def build_translation_prompts(
@@ -200,7 +211,7 @@ def build_output_path(output_dir, mode, resource_name, model, thinking):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Generate translation and morphological rationales using Gemini.")
+    parser = argparse.ArgumentParser(description="Generate rationales using local vLLM or Gemini.")
     parser.add_argument(
         "language",
         help="Language directory name",
@@ -241,7 +252,7 @@ def parse_args():
     parser.add_argument(
         "--model",
         default="gemini-2.5-flash",
-        help="Gemini model name",
+        help="Gemini name, Hugging Face model name, or local model path",
     )
     parser.add_argument(
         "--num-outputs",
@@ -271,6 +282,26 @@ def parse_args():
         "--top-p",
         type=float,
         default=0.95,
+    )
+    parser.add_argument("--timeout", type=float, default=1800, help="Gemini request timeout in seconds")
+    parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
+    parser.add_argument(
+        "--max-model-len",
+        type=int,
+        default=200_000,
+        help="Minimum local context length; increased automatically for long resources",
+    )
+    parser.add_argument(
+        "--tensor-parallel-size",
+        type=int,
+        default=None,
+        help="Local vLLM tensor parallel size; defaults to all visible CUDA GPUs",
+    )
+    parser.add_argument(
+        "--gpu-memory-utilization",
+        type=float,
+        default=0.9,
+        help="Fraction of GPU memory reserved for local vLLM",
     )
     return parser.parse_args()
 
@@ -321,6 +352,16 @@ def main():
             include_gloss=args.resource == "examples",
         )
 
+    if not args.model.startswith("gemini-"):
+        resource_token_count = count_resource_tokens(resource, args.model)
+        required_model_len = resource_token_count + PROMPT_TOKEN_HEADROOM + args.max_tokens
+        required_model_len = ((required_model_len + 1023) // 1024) * 1024
+        args.max_model_len = max(args.max_model_len, required_model_len)
+        utils.cprint(
+            f"Resource: {resource_token_count:,} tokens; local max_model_len={args.max_model_len:,}",
+            "yellow",
+        )
+
     output_dir = Path(args.output_dir) if args.output_dir else Path("output") / "rationale" / args.split / language
     output_path = build_output_path(
         output_dir,
@@ -341,15 +382,8 @@ def main():
             if ("id" in row and row.get("direction") in directions and row.get("error") is None)
         )
 
-    model = gemini.Gemini(
-        api_key=utils.load_api_key("google"),
-        num_samples=num_outputs,
-        model_name=args.model,
-        temperature=args.temperature,
-        top_p=args.top_p,
-        max_tokens=args.max_tokens,
-        thinking_budget=-1 if args.thinking else 0,
-    )
+    # Initialize only when there is work, then reuse across examples and directions.
+    model = None
 
     for example in tqdm(
         task_examples,
@@ -380,8 +414,6 @@ def main():
                 language,
                 args.mode,
             )
-        example_outputs = []
-
         for prompt, data_row in prompts:
             direction = data_row["direction"]
             count_key = (example_id, direction)
@@ -391,17 +423,33 @@ def main():
             if num_missing <= 0:
                 continue
 
+            if model is None:
+                model = create_client(
+                    args.model,
+                    num_samples=num_outputs,
+                    temperature=args.temperature,
+                    top_p=args.top_p,
+                    max_tokens=args.max_tokens,
+                    thinking=args.thinking,
+                    timeout=args.timeout,
+                    max_model_len=args.max_model_len,
+                    seed=args.seed,
+                    tensor_parallel_size=args.tensor_parallel_size,
+                    gpu_memory_utilization=args.gpu_memory_utilization,
+                )
+
             # Reuse the client, but request only the missing completions.
             model.num_samples = num_missing
-            llm_outputs, llm_reasonings, llm_errors = model.query(prompt)
+            llm_outputs, llm_reasonings, llm_errors = model.generate([prompt])[0]
 
+            direction_outputs = []
             num_generated = 0
             for text, hidden_reasoning, error in zip(
                 llm_outputs,
                 llm_reasonings,
                 llm_errors,
             ):
-                example_outputs.append(
+                direction_outputs.append(
                     {
                         "id": example_id,
                         **data_row,
@@ -416,13 +464,12 @@ def main():
                     num_generated += 1
 
             completed_counts[count_key] += num_generated
-
-        # Write only after all required work for this example has completed.
-        utils.output_jsonl(
-            str(output_path),
-            example_outputs,
-            append=True,
-        )
+            # Persist each direction before starting any further generation.
+            utils.output_jsonl(
+                str(output_path),
+                direction_outputs,
+                append=True,
+            )
 
 
 if __name__ == "__main__":
