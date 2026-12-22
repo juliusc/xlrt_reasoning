@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# != 2 )); then
+    echo "Usage: $0 COMMAND_GENERATOR_SCRIPT OUTPUT_DIRECTORY" >&2
+    exit 2
+fi
+
+generator=$1
+output_dir=$2
+
+if [[ ! -f "$generator" ]]; then
+    echo "Generator script not found: $generator" >&2
+    exit 1
+fi
+
+# Create the output directory if necessary, then resolve its absolute path
+# so array tasks can find it regardless of their working directory.
+mkdir -p -- "$output_dir"
+output_dir=$(cd -- "$output_dir" && pwd)
+
+# Store SLURM logs underneath the requested output/work directory.
+log_dir="$output_dir/logs"
+mkdir -p -- "$log_dir"
+
+# Example: command_generating_script_20261222-153045.txt
+generator_basename=$(basename -- "$generator")
+script_name=${generator_basename%.*}
+timestamp=$(date +%Y%m%d-%H%M%S)
+commands_file="$output_dir/${script_name}_${timestamp}.txt"
+
+if ! bash "$generator" > "$commands_file"; then
+    rm -f -- "$commands_file"
+    echo "Command generator failed: $generator" >&2
+    exit 1
+fi
+
+mapfile -t commands < "$commands_file"
+count=${#commands[@]}
+
+if (( count == 0 )); then
+    rm -f -- "$commands_file"
+    echo "Generator produced no commands" >&2
+    exit 1
+fi
+
+echo "Generated $count commands in $commands_file"
+echo "SLURM logs will be written to $log_dir"
+
+sbatch \
+    --job-name="$script_name" \
+    --output="$log_dir/%x-%A_%a.log" \
+    --export="ALL,COMMANDS_FILE=$commands_file" \
+    --array="0-$((count - 1))" \
+    slurm/train_array.slurm

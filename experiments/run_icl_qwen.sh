@@ -1,0 +1,12 @@
+output_dir_arg=""
+if [ -n "$OUTPUT_DIR" ]; then
+    output_dir_arg="--output_dir $OUTPUT_DIR"
+fi
+
+for language in {kalamang,moloko,gyeli}; do
+    for resource in {grammar,examples,parallel,none}; do
+        for thinking in {"","--thinking"}; do
+            echo python translate_icl.py $language $resource --model=Qwen/Qwen3.5-9B $thinking $output_dir_arg
+        done
+    done
+done
