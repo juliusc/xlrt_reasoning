@@ -31,11 +31,9 @@ def clean(s):
     s = re.sub(r"[=-]", "", s)
     s = s.lower()
 
-    # Deal with leaked thinking by extracting the answer.
-    if len(s) > 200:
-        return s.split("\n")[-1]
-
-    return s
+    # Qwen often appends thinking or an explanation after the translation;
+    # keep only the first line.
+    return s.split("\n")[0]
 
 
 def evaluate_file(predictions_path, gold_path, direction):
