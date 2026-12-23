@@ -315,7 +315,7 @@ def main():
     directions = DIRECTIONS[args.mode]
     num_outputs = args.num_outputs
     if num_outputs is None:
-        num_outputs = 8 if args.mode == "translation" else 1
+        num_outputs = 4 if args.mode == "translation" else 1
 
     examples_path = (
         Path(args.examples_path) if args.examples_path else language_data_dir / f"examples_{args.split}.jsonl"
