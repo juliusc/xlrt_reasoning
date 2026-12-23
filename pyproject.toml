@@ -20,6 +20,7 @@ sacrebleu = "*"
 tqdm = "*"
 google-genai = "*"
 openai = "*"
+pandas = "*"
 
 [tool.pixi.feature.training.pypi-dependencies]
 unsloth = "*"
