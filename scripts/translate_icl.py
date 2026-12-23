@@ -1,4 +1,5 @@
 import argparse
+import time
 from pathlib import Path
 
 from lib import utils
@@ -7,6 +8,15 @@ from tqdm import tqdm
 
 
 PROMPT_TOKEN_HEADROOM = 4096
+TIMING_LOG_INTERVAL = 100
+
+
+def maybe_log_timing(label: str, completed_count: int, start_time: float | None) -> None:
+    """Log elapsed query time at 100-example intervals without breaking tqdm."""
+    if start_time is None or completed_count % TIMING_LOG_INTERVAL != 0:
+        return
+    elapsed = time.perf_counter() - start_time
+    tqdm.write(f"[timing] {label}: completed={completed_count} elapsed={elapsed:.1f}s")
 
 
 def count_resource_tokens(resource: str, model_name: str) -> int:
@@ -72,7 +82,7 @@ def main():
     parser.add_argument("--thinking", action="store_true", help="Enable chain-of-thought reasoning")
     parser.add_argument("--num_outputs", type=int, default=3, help="Number of outputs")
     parser.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
-    parser.add_argument("--max_tokens", type=int, default=1024 * 32, help="Maximum tokens to generate")
+    parser.add_argument("--max_tokens", type=int, default=2048, help="Maximum tokens to generate")
     parser.add_argument("--top_p", type=float, default=0.95, help="Top-p (nucleus) sampling")
     parser.add_argument("--timeout", type=float, default=600 * 3, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
@@ -120,7 +130,8 @@ def main():
         required_model_len = ((required_model_len + 1023) // 1024) * 1024
         args.max_model_len = max(args.max_model_len, required_model_len)
         utils.cprint(
-            f"Resource: {resource_token_count:,} tokens; local max_model_len={args.max_model_len:,}",
+            f"Resource: {resource_token_count:,} tokens; "
+            f"local max_model_len={args.max_model_len:,}",
             "yellow",
         )
 
@@ -153,8 +164,17 @@ def main():
         utils.cprint(f"  max_tokens={args.max_tokens}", "yellow")
 
         completed_ids = set()
+        timing_enabled = not output_path.exists() or output_path.stat().st_size == 0
         if output_path.exists():
             completed_ids = {ex["id"] for ex in utils.load_jsonl(output_path)}
+
+        timing_label = (
+            f"{args.language}/{langpair} resource={args.resource} model={args.model} "
+            f"thinking={'on' if args.thinking else 'off'}"
+        )
+        timing_start = None
+        timed_examples_completed = 0
+
         for example in tqdm(prepared_test_examples, desc=langpair):
             if example["id"] in completed_ids:
                 continue
@@ -175,6 +195,8 @@ def main():
                     gpu_memory_utilization=args.gpu_memory_utilization,
                 )
 
+            if timing_enabled and timing_start is None:
+                timing_start = time.perf_counter()
             translations, reasonings, errors = client.generate([prompt])[0]
             row = {
                 "id": example["id"],
@@ -184,6 +206,10 @@ def main():
                 "errors": errors,
             }
             utils.output_jsonl(output_path, [row], append=True)
+
+            if timing_enabled:
+                timed_examples_completed += 1
+                maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
 
 if __name__ == "__main__":

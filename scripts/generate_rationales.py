@@ -1,6 +1,7 @@
 """Generate reasoning traces for translation and morphological tasks."""
 
 import argparse
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -16,7 +17,16 @@ DIRECTIONS = {
     "seg_gloss": ("to_seg", "from_seg"),
 }
 
-PROMPT_TOKEN_HEADROOM = 1024
+PROMPT_TOKEN_HEADROOM = 4096
+TIMING_LOG_INTERVAL = 100
+
+
+def maybe_log_timing(label: str, completed_count: int, start_time: float | None) -> None:
+    """Log elapsed query time at 100-example intervals without breaking tqdm."""
+    if start_time is None or completed_count % TIMING_LOG_INTERVAL != 0:
+        return
+    elapsed = time.perf_counter() - start_time
+    tqdm.write(f"[timing] {label}: completed={completed_count} elapsed={elapsed:.1f}s")
 
 
 def count_resource_tokens(resource: str, model_name: str) -> int:
@@ -315,7 +325,7 @@ def main():
     directions = DIRECTIONS[args.mode]
     num_outputs = args.num_outputs
     if num_outputs is None:
-        num_outputs = 4 if args.mode == "translation" else 1
+        num_outputs = 8 if args.mode == "translation" else 1
 
     examples_path = (
         Path(args.examples_path) if args.examples_path else language_data_dir / f"examples_{args.split}.jsonl"
@@ -358,7 +368,8 @@ def main():
         required_model_len = ((required_model_len + 1023) // 1024) * 1024
         args.max_model_len = max(args.max_model_len, required_model_len)
         utils.cprint(
-            f"Resource: {resource_token_count:,} tokens; local max_model_len={args.max_model_len:,}",
+            f"Resource: {resource_token_count:,} tokens; "
+            f"local max_model_len={args.max_model_len:,}",
             "yellow",
         )
 
@@ -374,6 +385,8 @@ def main():
 
     # Count successful completions separately for each example and direction.
     # Error rows are retained in the output but retried on subsequent runs.
+    # Timing is only enabled for fresh outputs, so restarted jobs do not mix timings.
+    timing_enabled = not output_path.exists() or output_path.stat().st_size == 0
     completed_counts = Counter()
     if output_path.exists():
         completed_counts = Counter(
@@ -381,6 +394,13 @@ def main():
             for row in utils.load_jsonl(str(output_path))
             if ("id" in row and row.get("direction") in directions and row.get("error") is None)
         )
+
+    timing_label = (
+        f"{language}/{args.mode} split={args.split} resource={args.resource} model={args.model} "
+        f"thinking={'on' if args.thinking else 'off'}"
+    )
+    timing_start = None
+    timed_examples_completed = 0
 
     # Initialize only when there is work, then reuse across examples and directions.
     model = None
@@ -440,6 +460,8 @@ def main():
 
             # Reuse the client, but request only the missing completions.
             model.num_samples = num_missing
+            if timing_enabled and timing_start is None:
+                timing_start = time.perf_counter()
             llm_outputs, llm_reasonings, llm_errors = model.generate([prompt])[0]
 
             direction_outputs = []
@@ -470,6 +492,10 @@ def main():
                 direction_outputs,
                 append=True,
             )
+
+        if timing_enabled:
+            timed_examples_completed += 1
+            maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
 
 if __name__ == "__main__":
