@@ -72,7 +72,7 @@ def main():
     parser.add_argument("--thinking", action="store_true", help="Enable chain-of-thought reasoning")
     parser.add_argument("--num_outputs", type=int, default=3, help="Number of outputs")
     parser.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
-    parser.add_argument("--max_tokens", type=int, default=4096, help="Maximum tokens to generate")
+    parser.add_argument("--max_tokens", type=int, default=1024 * 32, help="Maximum tokens to generate")
     parser.add_argument("--top_p", type=float, default=0.95, help="Top-p (nucleus) sampling")
     parser.add_argument("--timeout", type=float, default=600 * 3, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")

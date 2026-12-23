@@ -16,7 +16,7 @@ DIRECTIONS = {
     "seg_gloss": ("to_seg", "from_seg"),
 }
 
-PROMPT_TOKEN_HEADROOM = 4096
+PROMPT_TOKEN_HEADROOM = 1024
 
 
 def count_resource_tokens(resource: str, model_name: str) -> int:
