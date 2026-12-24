@@ -241,7 +241,7 @@ def parse_args():
     )
     parser.add_argument(
         "split",
-        choices=["train", "validation"],
+        choices=["train", "heldout"],
     )
     parser.add_argument(
         "--mode",

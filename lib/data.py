@@ -36,7 +36,7 @@ class DatasetConfig:
     morph_reasoning: str = "none"
     use_dict: bool = False
     num_rationales: int = 8
-    validation_size: int = 20
+    heldout_size: int = 20
     seed: int = 0
 
     def validate(self) -> None:
@@ -298,27 +298,27 @@ def build_datasets(
     tokenizer,
     log: Callable[..., None] = lambda *values: None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
-    """Build tokenized training and validation rows.
+    """Build tokenized training and heldout rows.
 
-    Returns (train_rows, validation_rows, stats) where stats records the
+    Returns (train_rows, heldout_rows, stats) where stats records the
     per-source row counts and the rationale files that were loaded.
     """
     config.validate()
 
     loaded_files: List[str] = []
     train_rows: List[Dict[str, Any]] = []
-    validation_rows: List[Dict[str, Any]] = []
+    heldout_rows: List[Dict[str, Any]] = []
     stats: Dict[str, Any] = {"loaded_files": loaded_files}
 
     if config.use_translation != "none":
-        for split, rows in (("train", train_rows), ("validation", validation_rows)):
+        for split, rows in (("train", train_rows), ("heldout", heldout_rows)):
             new_rows = load_translation_rows(config, tokenizer, split, loaded_files)
             rows += new_rows
             stats[f"translation_{split}_rows"] = len(new_rows)
         log(f"Number of training rows after adding translation rationales: {len(train_rows)}")
 
     if config.use_morph != "none":
-        for split, rows in (("train", train_rows), ("validation", validation_rows)):
+        for split, rows in (("train", train_rows), ("heldout", heldout_rows)):
             new_rows = load_morph_rows(config, tokenizer, split, loaded_files)
             rows += new_rows
             stats[f"morph_{split}_rows"] = len(new_rows)
@@ -332,5 +332,5 @@ def build_datasets(
         log(f"Number of training rows after adding dict task: {len(train_rows)}")
 
     stats["total_train_rows"] = len(train_rows)
-    stats["total_validation_rows"] = len(validation_rows)
-    return train_rows, validation_rows, stats
+    stats["total_heldout_rows"] = len(heldout_rows)
+    return train_rows, heldout_rows, stats
