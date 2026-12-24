@@ -75,7 +75,13 @@ def main():
     parser = argparse.ArgumentParser(description="Translate sentences using local vLLM or Gemini")
     parser.add_argument("language", help="kalamang, fwe, or moloko")
     parser.add_argument("resource", help="'grammar', 'examples', 'parallel', or 'none'")
-    parser.add_argument("--output_dir", type=str, default="output", help="Output directory")
+    parser.add_argument(
+        "--output-dir",
+        "--output_dir",
+        type=str,
+        default="output",
+        help="Root output directory (default: output); ICL files are written under icl/LANGUAGE/LANGPAIR",
+    )
     parser.add_argument("--data_dir", default="data/", help="Data directory")
     parser.add_argument("--model", default="gemini-2.5-flash", help="Gemini name, HF model name, or local model path")
     parser.add_argument("--no-wordlist", action="store_true", help="Disable wordlist")

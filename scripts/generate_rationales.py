@@ -270,7 +270,8 @@ def parse_args():
     )
     parser.add_argument(
         "--output-dir",
-        help="Directory for generated JSONL output",
+        default="output",
+        help="Root output directory (default: output); rationale files are written under rationale/SPLIT/LANGUAGE",
     )
     parser.add_argument(
         "--num-shards",
@@ -415,7 +416,7 @@ def main():
             "yellow",
         )
 
-    output_dir = Path(args.output_dir) if args.output_dir else Path("output") / "rationale" / args.split / language
+    output_dir = Path(args.output_dir) / "rationale" / args.split / language
     output_path = build_output_path(
         output_dir,
         args.mode,
