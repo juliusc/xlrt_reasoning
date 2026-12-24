@@ -295,9 +295,14 @@ def parse_args():
         type=int,
         default=None,
         help=(
-            "Required number of successful outputs per example and direction; "
-            "defaults to 8 for translation and 1 for morphological tasks"
+            "Number of outputs to request per example and direction; failed outputs are final "
+            "unless --retry-failures is set. Defaults to 8 for translation and 1 for morphological tasks"
         ),
+    )
+    parser.add_argument(
+        "--retry-failures",
+        action="store_true",
+        help="Retry failed generations on subsequent runs (default: failed outputs are final)",
     )
     parser.add_argument(
         "--thinking",
@@ -431,20 +436,26 @@ def main():
     # distinguish "shard finished with zero examples" from "shard missing".
     output_path.touch(exist_ok=True)
 
-    # Count successful completions separately for each example and direction.
-    # Error rows are retained in the output but retried on subsequent runs.
+    # Count attempts and successes separately for each example and direction.
+    # By default, failed attempts count toward completion so restarts do not
+    # retry them. --retry-failures restores success-only completion behavior.
     # Timing is only enabled for fresh outputs, so restarted jobs do not mix timings.
     timing_enabled = (
         args.shard_index == 0
         and (not output_path.exists() or output_path.stat().st_size == 0)
     )
-    completed_counts = Counter()
-    if output_path.exists():
-        completed_counts = Counter(
-            (row["id"], row["direction"])
-            for row in utils.load_jsonl(str(output_path))
-            if ("id" in row and row.get("direction") in directions and row.get("error") is None)
-        )
+    output_rows = utils.load_jsonl(str(output_path)) if output_path.exists() else []
+    attempted_counts = Counter(
+        (row["id"], row["direction"])
+        for row in output_rows
+        if ("id" in row and row.get("direction") in directions)
+    )
+    successful_counts = Counter(
+        (row["id"], row["direction"])
+        for row in output_rows
+        if ("id" in row and row.get("direction") in directions and row.get("error") is None)
+    )
+    completed_counts = successful_counts if args.retry_failures else attempted_counts
 
     shard_label = (
         f"shard={args.shard_index:05d}-of-{args.num_shards:05d}"
@@ -537,11 +548,11 @@ def main():
                     }
                 )
 
-                # Failed generations do not count as completed.
                 if error is None:
                     num_generated += 1
 
-            completed_counts[count_key] += num_generated
+            attempted_counts[count_key] += len(direction_outputs)
+            successful_counts[count_key] += num_generated
             # Persist each direction before starting any further generation.
             utils.output_jsonl(
                 str(output_path),
