@@ -95,6 +95,20 @@ def main():
         help="Maximum tokens to generate (default: 1028*32 for Qwen, 1028*4 for Gemini)",
     )
     parser.add_argument("--top_p", type=float, default=0.95, help="Top-p (nucleus) sampling")
+    parser.add_argument("--top_k", type=int, default=20, help="Top-k sampling (local vLLM)")
+    parser.add_argument("--min_p", type=float, default=0.0, help="Min-p sampling (local vLLM)")
+    parser.add_argument(
+        "--presence_penalty",
+        type=float,
+        default=1.5,
+        help="Presence penalty (local vLLM)",
+    )
+    parser.add_argument(
+        "--repetition_penalty",
+        type=float,
+        default=1.0,
+        help="Repetition penalty (local vLLM)",
+    )
     parser.add_argument("--timeout", type=float, default=600 * 3, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
     parser.add_argument(
@@ -181,6 +195,10 @@ def main():
         utils.cprint("=== Sampling ===", "bold")
         utils.cprint(f"  temperature={args.temperature}", "yellow")
         utils.cprint(f"  top_p={args.top_p}", "yellow")
+        utils.cprint(f"  top_k={args.top_k}", "yellow")
+        utils.cprint(f"  min_p={args.min_p}", "yellow")
+        utils.cprint(f"  presence_penalty={args.presence_penalty}", "yellow")
+        utils.cprint(f"  repetition_penalty={args.repetition_penalty}", "yellow")
         utils.cprint(f"  max_tokens={args.max_tokens}", "yellow")
 
         completed_ids = set()
@@ -206,6 +224,10 @@ def main():
                     num_samples=args.num_outputs,
                     temperature=args.temperature,
                     top_p=args.top_p,
+                    top_k=args.top_k,
+                    min_p=args.min_p,
+                    presence_penalty=args.presence_penalty,
+                    repetition_penalty=args.repetition_penalty,
                     max_tokens=args.max_tokens,
                     thinking=args.thinking,
                     timeout=args.timeout,
