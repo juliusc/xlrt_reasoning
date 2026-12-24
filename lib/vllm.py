@@ -57,16 +57,24 @@ def apply_chat_template_ids(
     return encoded
 
 
-def _turn_end_token_id(tokenizer: Any) -> int | None:
-    token_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
+def _special_token_id(tokenizer: Any, token: str) -> int | None:
+    token_id = tokenizer.convert_tokens_to_ids(token)
     unk_token_id = getattr(tokenizer, "unk_token_id", None)
     if token_id is not None and token_id != unk_token_id:
         return token_id
 
-    encoded = tokenizer("<|im_end|>", add_special_tokens=False)["input_ids"]
+    encoded = tokenizer(token, add_special_tokens=False)["input_ids"]
     if len(encoded) == 1 and encoded[0] != unk_token_id:
         return encoded[0]
     return None
+
+
+def _turn_end_token_id(tokenizer: Any) -> int | None:
+    return _special_token_id(tokenizer, "<|im_end|>")
+
+
+def _think_end_token_id(tokenizer: Any) -> int | None:
+    return _special_token_id(tokenizer, "</think>")
 
 
 def _qwen35_yarn_overrides(max_model_len: int) -> dict[str, Any]:
@@ -153,6 +161,8 @@ class LocalVLLM:
         # The base model is loaded once; callers can swap LoRA requests per batch.
         self.llm = LLM(**llm_kwargs)
         self.tokenizer = self.llm.get_tokenizer()
+        self._is_qwen = "qwen" in model_name.lower()
+        self._think_end_token_id = _think_end_token_id(self.tokenizer) if self._is_qwen else None
         turn_end_token_id = _turn_end_token_id(self.tokenizer)
         stop_token_ids = [turn_end_token_id] if turn_end_token_id is not None else []
 
@@ -178,8 +188,29 @@ class LocalVLLM:
         lora_request: Any | None = None,
         num_samples: int | None = None,
     ) -> list[Any]:
-        """Run one batched vLLM call and return its unmodified outputs."""
+        """Run one batched vLLM call from chat messages."""
         if not messages_list:
+            return []
+
+        prompt_token_ids_list = [
+            apply_chat_template_ids(self.tokenizer, messages, thinking)
+            for messages in messages_list
+        ]
+        return self.run_prompt_ids(
+            prompt_token_ids_list,
+            lora_request=lora_request,
+            num_samples=num_samples,
+        )
+
+    def run_prompt_ids(
+        self,
+        prompt_token_ids_list: Sequence[list[int]],
+        *,
+        lora_request: Any | None = None,
+        num_samples: int | None = None,
+    ) -> list[Any]:
+        """Run one batched vLLM call from explicit prompt token IDs."""
+        if not prompt_token_ids_list:
             return []
 
         from vllm.inputs import TokensPrompt
@@ -189,8 +220,8 @@ class LocalVLLM:
             raise ValueError("num_samples must be at least one")
 
         prompts = [
-            TokensPrompt(prompt_token_ids=apply_chat_template_ids(self.tokenizer, messages, thinking))
-            for messages in messages_list
+            TokensPrompt(prompt_token_ids=prompt_token_ids)
+            for prompt_token_ids in prompt_token_ids_list
         ]
         sampling_params = self._sampling_params_cls(
             n=sample_count,
@@ -203,6 +234,21 @@ class LocalVLLM:
             use_tqdm=False,
         )
 
+    def _finished_because_max_tokens(self, candidate: Any) -> bool:
+        finish_reason = getattr(candidate, "finish_reason", None)
+        if finish_reason is not None:
+            finish_reason_value = getattr(finish_reason, "value", finish_reason)
+            return str(finish_reason_value).lower() == "length"
+
+        # Older vLLM outputs may omit finish_reason; infer the same condition.
+        token_ids = getattr(candidate, "token_ids", None)
+        max_tokens = self._sampling_kwargs.get("max_tokens")
+        return (
+            token_ids is not None
+            and max_tokens is not None
+            and len(token_ids) >= max_tokens
+        )
+
     def generate(
         self,
         messages_list: Sequence[list[dict[str, Any]]],
@@ -213,17 +259,25 @@ class LocalVLLM:
     ) -> list[QueryResult]:
         """Generate and parse candidates for every chat conversation.
 
-        If a thinking completion never reaches </think>, that candidate is
-        retried with thinking disabled. Retries are collected into one batch.
+        Qwen thinking candidates that exhaust max_tokens are resumed from their
+        truncated reasoning by forcing </think> and decoding the final answer.
+        Other unterminated thinking candidates are retried with thinking
+        disabled when retry_without_thinking is true.
         """
-        outputs = self.run_batch(
-            messages_list,
-            thinking,
+        prompt_token_ids_list = [
+            apply_chat_template_ids(self.tokenizer, messages, thinking)
+            for messages in messages_list
+        ]
+        outputs = self.run_prompt_ids(
+            prompt_token_ids_list,
             lora_request=lora_request,
         )
         results: list[list[tuple[str | None, str | None, str | None] | None]] = [
             [None] * len(output.outputs) for output in outputs
         ]
+        truncated_reasonings: list[str] = []
+        truncated_locations: list[tuple[int, int]] = []
+        truncated_prompt_token_ids: list[list[int]] = []
         retry_messages: list[list[dict[str, Any]]] = []
         retry_locations: list[tuple[int, int]] = []
 
@@ -238,6 +292,26 @@ class LocalVLLM:
                 if parsed is not None:
                     reasoning, translation = parsed
                     results[prompt_index][sample_index] = (translation, reasoning, None)
+                elif (
+                    self._is_qwen
+                    and thinking
+                    and self._finished_because_max_tokens(candidate)
+                ):
+                    if self._think_end_token_id is None:
+                        raise RuntimeError("Qwen tokenizer does not expose a </think> token ID")
+                    candidate_token_ids = getattr(candidate, "token_ids", None)
+                    if not candidate_token_ids:
+                        raise RuntimeError("Qwen length-stopped completion did not expose token IDs")
+
+                    truncated_reasonings.append(text.strip())
+                    truncated_locations.append((prompt_index, sample_index))
+                    truncated_prompt_token_ids.append(
+                        [
+                            *prompt_token_ids_list[prompt_index],
+                            *candidate_token_ids,
+                            self._think_end_token_id,
+                        ]
+                    )
                 elif retry_without_thinking:
                     retry_locations.append((prompt_index, sample_index))
                     retry_messages.append(messages_list[prompt_index])
@@ -247,6 +321,24 @@ class LocalVLLM:
                         None,
                         "Reasoning did not terminate within max_tokens.",
                     )
+
+        if truncated_prompt_token_ids:
+            continuation_outputs = self.run_prompt_ids(
+                truncated_prompt_token_ids,
+                lora_request=lora_request,
+                num_samples=1,
+            )
+            for (prompt_index, sample_index), reasoning, output in zip(
+                truncated_locations,
+                truncated_reasonings,
+                continuation_outputs,
+                strict=True,
+            ):
+                results[prompt_index][sample_index] = (
+                    _strip_turn_end(output.outputs[0].text).strip(),
+                    reasoning,
+                    None,
+                )
 
         if retry_messages:
             retry_outputs = self.run_batch(
