@@ -100,10 +100,10 @@ class LocalVLLM:
         num_samples: int = 1,
         temperature: float = 1.0,
         top_p: float = 0.95,
-        top_k: int | None = None,
-        min_p: float | None = None,
-        presence_penalty: float | None = None,
-        repetition_penalty: float | None = None,
+        top_k: int = 20,
+        min_p: float = 0.0,
+        presence_penalty: float = 1.5,
+        repetition_penalty: float = 1.0,
         max_tokens: int = 2048,
         max_model_len: int = 200_000,
         seed: int = 0,
@@ -161,18 +161,14 @@ class LocalVLLM:
             "max_tokens": max_tokens,
             "temperature": temperature,
             "top_p": top_p,
+            "top_k": top_k,
+            "min_p": min_p,
+            "presence_penalty": presence_penalty,
+            "repetition_penalty": repetition_penalty,
             "stop_token_ids": stop_token_ids,
             # Preserve the stop token, matching the previous HF decoding path.
             "include_stop_str_in_output": True,
         }
-        if top_k is not None:
-            self._sampling_kwargs["top_k"] = top_k
-        if min_p is not None:
-            self._sampling_kwargs["min_p"] = min_p
-        if presence_penalty is not None:
-            self._sampling_kwargs["presence_penalty"] = presence_penalty
-        if repetition_penalty is not None:
-            self._sampling_kwargs["repetition_penalty"] = repetition_penalty
 
     def run_batch(
         self,

@@ -67,10 +67,10 @@ class VLLMClient:
         seed: int,
         tensor_parallel_size: int | None,
         gpu_memory_utilization: float,
-        top_k: int | None = None,
-        min_p: float | None = None,
-        presence_penalty: float | None = None,
-        repetition_penalty: float | None = None,
+        top_k: int = 20,
+        min_p: float = 0.0,
+        presence_penalty: float = 1.5,
+        repetition_penalty: float = 1.0,
     ) -> None:
         from .vllm import LocalVLLM
 
@@ -117,10 +117,10 @@ def create_client(
     seed: int,
     tensor_parallel_size: int,
     gpu_memory_utilization: float,
-    top_k: int | None = None,
-    min_p: float | None = None,
-    presence_penalty: float | None = None,
-    repetition_penalty: float | None = None,
+    top_k: int = 20,
+    min_p: float = 0.0,
+    presence_penalty: float = 1.5,
+    repetition_penalty: float = 1.0,
 ) -> GeminiClient | VLLMClient:
     """Create the client implied by model_name."""
     if model_name.startswith("gemini-"):
