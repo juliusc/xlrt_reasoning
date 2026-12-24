@@ -2,6 +2,7 @@
 
 import argparse
 import time
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -27,6 +28,15 @@ def maybe_log_timing(label: str, completed_count: int, start_time: float | None)
         return
     elapsed = time.perf_counter() - start_time
     tqdm.write(f"[timing] {label}: completed={completed_count} elapsed={elapsed:.1f}s")
+
+
+def stable_example_shard(example_id, num_shards: int) -> int:
+    """Return a deterministic shard index for an example ID."""
+    try:
+        key = int(example_id)
+    except (TypeError, ValueError):
+        key = zlib.crc32(str(example_id).encode("utf-8"))
+    return key % num_shards
 
 
 def count_resource_tokens(resource: str, model_name: str) -> int:
@@ -213,10 +223,13 @@ def format_parallel_examples(examples, language, include_gloss=False):
     return "\n\n".join(formatted)
 
 
-def build_output_path(output_dir, mode, resource_name, model, thinking):
+def build_output_path(output_dir, mode, resource_name, model, thinking, shard_index=None, num_shards=1):
     model_slug = model.split("/")[-1].lower().replace(".", "_").replace("-", "_")
     thinking_slug = "thinking" if thinking else "nothinking"
-    filename = f"{mode}_{resource_name}__{model_slug}__{thinking_slug}.jsonl"
+    filename = f"{mode}_{resource_name}__{model_slug}__{thinking_slug}"
+    if num_shards > 1:
+        filename += f"__shard-{shard_index:05d}-of-{num_shards:05d}"
+    filename += ".jsonl"
     return Path(output_dir) / filename
 
 
@@ -258,6 +271,18 @@ def parse_args():
     parser.add_argument(
         "--output-dir",
         help="Directory for generated JSONL output",
+    )
+    parser.add_argument(
+        "--num-shards",
+        type=int,
+        default=1,
+        help="Split the examples into this many independent shard outputs (default: 1)",
+    )
+    parser.add_argument(
+        "--shard-index",
+        type=int,
+        default=None,
+        help="Process only the shard with this zero-based index; requires --num-shards",
     )
     parser.add_argument(
         "--model",
@@ -319,6 +344,17 @@ def parse_args():
 def main():
     args = parse_args()
 
+    if args.num_shards < 1:
+        raise ValueError(f"--num-shards must be positive, got {args.num_shards}")
+    if args.shard_index is None:
+        if args.num_shards > 1:
+            raise ValueError("--shard-index is required when --num-shards is greater than 1")
+        args.shard_index = 0
+    if not 0 <= args.shard_index < args.num_shards:
+        raise ValueError(
+            f"--shard-index must be in [0, {args.num_shards}), got {args.shard_index}"
+        )
+
     language = args.language
     language_code = args.language_code or language[0]
     language_data_dir = Path(args.data_dir) / language
@@ -340,6 +376,12 @@ def main():
     else:
         required_fields = ("seg", "gloss")
     task_examples = [example for example in examples if all(field in example for field in required_fields)]
+    if args.num_shards > 1:
+        task_examples = [
+            example
+            for example in task_examples
+            if stable_example_shard(example["id"], args.num_shards) == args.shard_index
+        ]
 
     wordlist_path = language_data_dir / "wordlist.json"
     to_eng_wordlist = utils.format_wordlist(
@@ -380,13 +422,21 @@ def main():
         args.resource,
         args.model,
         args.thinking,
+        shard_index=args.shard_index,
+        num_shards=args.num_shards,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # Ensure even an empty shard has an output file, so completion checks can
+    # distinguish "shard finished with zero examples" from "shard missing".
+    output_path.touch(exist_ok=True)
 
     # Count successful completions separately for each example and direction.
     # Error rows are retained in the output but retried on subsequent runs.
     # Timing is only enabled for fresh outputs, so restarted jobs do not mix timings.
-    timing_enabled = not output_path.exists() or output_path.stat().st_size == 0
+    timing_enabled = (
+        args.shard_index == 0
+        and (not output_path.exists() or output_path.stat().st_size == 0)
+    )
     completed_counts = Counter()
     if output_path.exists():
         completed_counts = Counter(
@@ -395,9 +445,14 @@ def main():
             if ("id" in row and row.get("direction") in directions and row.get("error") is None)
         )
 
+    shard_label = (
+        f"shard={args.shard_index:05d}-of-{args.num_shards:05d}"
+        if args.num_shards > 1
+        else "shard=unsharded"
+    )
     timing_label = (
         f"{language}/{args.mode} split={args.split} resource={args.resource} model={args.model} "
-        f"thinking={'on' if args.thinking else 'off'}"
+        f"thinking={'on' if args.thinking else 'off'} {shard_label}"
     )
     timing_start = None
     timed_examples_completed = 0
@@ -407,7 +462,7 @@ def main():
 
     for example in tqdm(
         task_examples,
-        desc=f"{language}/{args.mode}_{args.resource}",
+        desc=f"{language}/{args.mode}_{args.resource} {shard_label}",
     ):
         example_id = example["id"]
 

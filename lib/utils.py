@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
+from collections import OrderedDict
 
 import yaml
 
@@ -86,7 +86,8 @@ def load_jsonl(path: str) -> List[Dict[str, Any]]:
 def output_jsonl(path: str, rows: Iterable[Dict[str, Any]], append: bool = False) -> None:
     mode = "a" if append else "w"
     with open(path, mode, encoding="utf-8") as f:
-        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
 def safe_json_loads(text: str) -> Optional[Any]:
