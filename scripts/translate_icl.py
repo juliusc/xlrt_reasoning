@@ -88,7 +88,12 @@ def main():
     parser.add_argument("--thinking", action="store_true", help="Enable chain-of-thought reasoning")
     parser.add_argument("--num_outputs", type=int, default=3, help="Number of outputs")
     parser.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
-    parser.add_argument("--max_tokens", type=int, default=2048, help="Maximum tokens to generate")
+    parser.add_argument(
+        "--max_tokens",
+        type=int,
+        default=None,
+        help="Maximum tokens to generate (default: 1028*32 for Qwen, 1028*4 for Gemini)",
+    )
     parser.add_argument("--top_p", type=float, default=0.95, help="Top-p (nucleus) sampling")
     parser.add_argument("--timeout", type=float, default=600 * 3, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
@@ -111,6 +116,15 @@ def main():
         help="Fraction of GPU memory reserved for local vLLM",
     )
     args = parser.parse_args()
+
+    if args.max_tokens is None:
+        model_name = args.model.rstrip("/").split("/")[-1].lower()
+        if model_name.startswith("qwen"):
+            args.max_tokens = 1028 * 32
+        elif args.model.startswith("gemini-"):
+            args.max_tokens = 1028 * 4
+        else:
+            args.max_tokens = 1028 * 32
 
     output_dir = Path(args.output_dir) / "icl"
     data_dir = Path(args.data_dir) / args.language
