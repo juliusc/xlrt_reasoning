@@ -296,7 +296,7 @@ def parse_args():
         default=None,
         help=(
             "Number of outputs to request per example and direction; failed outputs are final "
-            "unless --retry-failures is set. Defaults to 8 for translation and 1 for morphological tasks"
+            "unless --retry-failures is set. Defaults to 4 for translation and 1 for morphological tasks"
         ),
     )
     parser.add_argument(
@@ -367,7 +367,7 @@ def main():
     directions = DIRECTIONS[args.mode]
     num_outputs = args.num_outputs
     if num_outputs is None:
-        num_outputs = 8 if args.mode == "translation" else 1
+        num_outputs = 4 if args.mode == "translation" else 1
 
     examples_path = (
         Path(args.examples_path) if args.examples_path else language_data_dir / f"examples_{args.split}.jsonl"
