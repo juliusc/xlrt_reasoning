@@ -113,6 +113,7 @@ class LocalVLLM:
         presence_penalty: float = 1.5,
         repetition_penalty: float = 1.0,
         max_tokens: int = 2048,
+        max_preoutput_len: int = 200_000 - 1024,
         max_model_len: int = 200_000,
         seed: int = 0,
         dtype: str = "auto",
@@ -123,6 +124,18 @@ class LocalVLLM:
     ) -> None:
         if num_samples < 1:
             raise ValueError("num_samples must be at least one")
+        if max_tokens < 1:
+            raise ValueError("max_tokens must be at least one")
+        if max_preoutput_len < 1:
+            raise ValueError("max_preoutput_len must be at least one")
+
+        # The pre-output limit covers the prompt and thinking. Keep enough
+        # total context for the forced </think> token and at least one output token.
+        if max_preoutput_len + 2 > max_model_len:
+            raise ValueError(
+                f"max_preoutput_len ({max_preoutput_len:,}) leaves no room for "
+                f"</think> and an output token within max_model_len ({max_model_len:,})"
+            )
 
         if tensor_parallel_size is None:
             import torch
@@ -143,6 +156,8 @@ class LocalVLLM:
 
         self.model_name = model_name
         self.num_samples = num_samples
+        self._max_preoutput_len = max_preoutput_len
+        self._max_model_len = max_model_len
         self._sampling_params_cls = SamplingParams
 
         llm_kwargs: dict[str, Any] = {
@@ -208,8 +223,13 @@ class LocalVLLM:
         *,
         lora_request: Any | None = None,
         num_samples: int | None = None,
+        max_tokens_list: Sequence[int] | None = None,
     ) -> list[Any]:
-        """Run one batched vLLM call from explicit prompt token IDs."""
+        """Run one batched vLLM call from explicit prompt token IDs.
+
+        Prompts are grouped by their per-prompt max-token limit so differently
+        sized pre-output budgets can remain batched.
+        """
         if not prompt_token_ids_list:
             return []
 
@@ -218,23 +238,41 @@ class LocalVLLM:
         sample_count = self.num_samples if num_samples is None else num_samples
         if sample_count < 1:
             raise ValueError("num_samples must be at least one")
+        if max_tokens_list is not None and len(max_tokens_list) != len(prompt_token_ids_list):
+            raise ValueError("max_tokens_list must have one value per prompt")
 
-        prompts = [
-            TokensPrompt(prompt_token_ids=prompt_token_ids)
-            for prompt_token_ids in prompt_token_ids_list
-        ]
-        sampling_params = self._sampling_params_cls(
-            n=sample_count,
-            **self._sampling_kwargs,
-        )
-        return self.llm.generate(
-            prompts,
-            sampling_params,
-            lora_request=lora_request,
-            use_tqdm=False,
-        )
+        default_max_tokens = self._sampling_kwargs["max_tokens"]
+        grouped_prompts: dict[int, list[tuple[int, Any]]] = {}
+        for index, prompt_token_ids in enumerate(prompt_token_ids_list):
+            prompt_max_tokens = (
+                default_max_tokens
+                if max_tokens_list is None
+                else max_tokens_list[index]
+            )
+            if prompt_max_tokens < 1:
+                raise ValueError("per-prompt max_tokens must be at least one")
+            grouped_prompts.setdefault(prompt_max_tokens, []).append(
+                (index, TokensPrompt(prompt_token_ids=prompt_token_ids))
+            )
 
-    def _finished_because_max_tokens(self, candidate: Any) -> bool:
+        outputs: list[Any] = [None] * len(prompt_token_ids_list)
+        for prompt_max_tokens, indexed_prompts in grouped_prompts.items():
+            sampling_params = self._sampling_params_cls(
+                n=sample_count,
+                **{**self._sampling_kwargs, "max_tokens": prompt_max_tokens},
+            )
+            grouped_outputs = self.llm.generate(
+                [prompt for _, prompt in indexed_prompts],
+                sampling_params,
+                lora_request=lora_request,
+                use_tqdm=False,
+            )
+            for (index, _), output in zip(indexed_prompts, grouped_outputs, strict=True):
+                outputs[index] = output
+
+        return outputs
+
+    def _finished_because_max_tokens(self, candidate: Any, max_tokens: int) -> bool:
         finish_reason = getattr(candidate, "finish_reason", None)
         if finish_reason is not None:
             finish_reason_value = getattr(finish_reason, "value", finish_reason)
@@ -242,12 +280,7 @@ class LocalVLLM:
 
         # Older vLLM outputs may omit finish_reason; infer the same condition.
         token_ids = getattr(candidate, "token_ids", None)
-        max_tokens = self._sampling_kwargs.get("max_tokens")
-        return (
-            token_ids is not None
-            and max_tokens is not None
-            and len(token_ids) >= max_tokens
-        )
+        return token_ids is not None and len(token_ids) >= max_tokens
 
     def generate(
         self,
@@ -268,9 +301,25 @@ class LocalVLLM:
             apply_chat_template_ids(self.tokenizer, messages, thinking)
             for messages in messages_list
         ]
+        initial_max_tokens_list: list[int] | None = None
+        if thinking:
+            initial_max_tokens_list = []
+            for prompt_token_ids in prompt_token_ids_list:
+                prompt_tokens = len(prompt_token_ids)
+                remaining_preoutput_tokens = self._max_preoutput_len - prompt_tokens
+                if remaining_preoutput_tokens < 1:
+                    raise ValueError(
+                        f"Prompt contains {prompt_tokens:,} tokens, exceeding "
+                        f"max_preoutput_len ({self._max_preoutput_len:,})"
+                    )
+                initial_max_tokens_list.append(
+                    min(self._sampling_kwargs["max_tokens"], remaining_preoutput_tokens)
+                )
+
         outputs = self.run_prompt_ids(
             prompt_token_ids_list,
             lora_request=lora_request,
+            max_tokens_list=initial_max_tokens_list,
         )
         results: list[list[tuple[str | None, str | None, str | None] | None]] = [
             [None] * len(output.outputs) for output in outputs
@@ -295,7 +344,10 @@ class LocalVLLM:
                 elif (
                     self._is_qwen
                     and thinking
-                    and self._finished_because_max_tokens(candidate)
+                    and self._finished_because_max_tokens(
+                        candidate,
+                        initial_max_tokens_list[prompt_index],
+                    )
                 ):
                     if self._think_end_token_id is None:
                         raise RuntimeError("Qwen tokenizer does not expose a </think> token ID")
@@ -323,10 +375,22 @@ class LocalVLLM:
                     )
 
         if truncated_prompt_token_ids:
+            continuation_max_tokens_list = []
+            for prompt_token_ids in truncated_prompt_token_ids:
+                remaining_output_tokens = self._max_model_len - len(prompt_token_ids)
+                if remaining_output_tokens < 1:
+                    raise ValueError(
+                        f"Continuation prompt contains {len(prompt_token_ids):,} tokens, "
+                        f"leaving no room within max_model_len ({self._max_model_len:,})"
+                    )
+                continuation_max_tokens_list.append(
+                    min(self._sampling_kwargs["max_tokens"], remaining_output_tokens)
+                )
             continuation_outputs = self.run_prompt_ids(
                 truncated_prompt_token_ids,
                 lora_request=lora_request,
                 num_samples=1,
+                max_tokens_list=continuation_max_tokens_list,
             )
             for (prompt_index, sample_index), reasoning, output in zip(
                 truncated_locations,

@@ -9,7 +9,7 @@ from pathlib import Path
 from tqdm import tqdm
 
 from lib import utils
-from lib.client import create_client
+from lib.client import DEFAULT_MAX_MODEL_LEN, DEFAULT_MAX_PREOUTPUT_LEN, create_client
 
 
 DIRECTIONS = {
@@ -359,12 +359,6 @@ def parse_args():
     parser.add_argument("--timeout", type=float, default=1800, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
     parser.add_argument(
-        "--max-model-len",
-        type=int,
-        default=200_000,
-        help="Minimum local context length; increased automatically for long resources",
-    )
-    parser.add_argument(
         "--tensor-parallel-size",
         type=int,
         default=None,
@@ -392,6 +386,8 @@ def main():
         raise ValueError(
             f"--shard-index must be in [0, {args.num_shards}), got {args.shard_index}"
         )
+
+    is_local_vllm = not args.model.startswith("gemini-")
 
     language = args.language
     language_code = args.language_code or language[0]
@@ -442,14 +438,22 @@ def main():
             include_gloss=args.resource == "examples",
         )
 
-    if not args.model.startswith("gemini-"):
+    max_preoutput_len = DEFAULT_MAX_PREOUTPUT_LEN
+    if is_local_vllm:
         resource_token_count = count_resource_tokens(resource, args.model)
-        required_model_len = resource_token_count + PROMPT_TOKEN_HEADROOM + args.max_tokens
-        required_model_len = ((required_model_len + 1023) // 1024) * 1024
-        args.max_model_len = max(args.max_model_len, required_model_len)
+        required_preoutput_len = resource_token_count + PROMPT_TOKEN_HEADROOM + args.max_tokens
+        # Round up to a 1024-token boundary for a small amount of extra headroom.
+        required_preoutput_len = ((required_preoutput_len + 1023) // 1024) * 1024
+        max_preoutput_len = max(max_preoutput_len, required_preoutput_len)
+        if max_preoutput_len + 2 > DEFAULT_MAX_MODEL_LEN:
+            raise SystemExit(
+                f"Resource requires max_preoutput_len={max_preoutput_len:,}, leaving no "
+                f"room in the {DEFAULT_MAX_MODEL_LEN:,}-token model context"
+            )
         utils.cprint(
             f"Resource: {resource_token_count:,} tokens; "
-            f"local max_model_len={args.max_model_len:,}",
+            f"local max_preoutput_len={max_preoutput_len:,}; "
+            f"local max_model_len={DEFAULT_MAX_MODEL_LEN:,}",
             "yellow",
         )
 
@@ -543,23 +547,25 @@ def main():
                 continue
 
             if model is None:
-                model = create_client(
-                    args.model,
-                    num_samples=num_outputs,
-                    temperature=args.temperature,
-                    top_p=args.top_p,
-                    top_k=args.top_k,
-                    min_p=args.min_p,
-                    presence_penalty=args.presence_penalty,
-                    repetition_penalty=args.repetition_penalty,
-                    max_tokens=args.max_tokens,
-                    thinking=args.thinking,
-                    timeout=args.timeout,
-                    max_model_len=args.max_model_len,
-                    seed=args.seed,
-                    tensor_parallel_size=args.tensor_parallel_size,
-                    gpu_memory_utilization=args.gpu_memory_utilization,
-                )
+                client_kwargs = {
+                    "num_samples": num_outputs,
+                    "temperature": args.temperature,
+                    "top_p": args.top_p,
+                    "top_k": args.top_k,
+                    "min_p": args.min_p,
+                    "presence_penalty": args.presence_penalty,
+                    "repetition_penalty": args.repetition_penalty,
+                    "max_tokens": args.max_tokens,
+                    "thinking": args.thinking,
+                    "timeout": args.timeout,
+                    "seed": args.seed,
+                    "tensor_parallel_size": args.tensor_parallel_size,
+                    "gpu_memory_utilization": args.gpu_memory_utilization,
+                }
+                if is_local_vllm:
+                    client_kwargs["max_preoutput_len"] = max_preoutput_len
+                    client_kwargs["max_model_len"] = DEFAULT_MAX_MODEL_LEN
+                model = create_client(args.model, **client_kwargs)
 
             # Reuse the client, but request only the missing completions.
             model.num_samples = num_missing

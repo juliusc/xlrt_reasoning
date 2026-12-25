@@ -11,6 +11,9 @@ QueryResult = tuple[
     tuple[str | None, ...],
 ]
 
+DEFAULT_MAX_PREOUTPUT_LEN = 200000 - 1024
+DEFAULT_MAX_MODEL_LEN = 200000
+
 
 class GeminiClient:
     def __init__(
@@ -63,6 +66,7 @@ class VLLMClient:
         top_p: float,
         max_tokens: int,
         thinking: bool,
+        max_preoutput_len: int,
         max_model_len: int,
         seed: int,
         tensor_parallel_size: int | None,
@@ -84,6 +88,7 @@ class VLLMClient:
             presence_penalty=presence_penalty,
             repetition_penalty=repetition_penalty,
             max_tokens=max_tokens,
+            max_preoutput_len=max_preoutput_len,
             max_model_len=max_model_len,
             seed=seed,
             tensor_parallel_size=tensor_parallel_size,
@@ -113,10 +118,11 @@ def create_client(
     max_tokens: int,
     thinking: bool,
     timeout: float,
-    max_model_len: int,
     seed: int,
     tensor_parallel_size: int,
     gpu_memory_utilization: float,
+    max_preoutput_len: int = DEFAULT_MAX_PREOUTPUT_LEN,
+    max_model_len: int = DEFAULT_MAX_MODEL_LEN,
     top_k: int = 20,
     min_p: float = 0.0,
     presence_penalty: float = 1.5,
@@ -145,6 +151,7 @@ def create_client(
         repetition_penalty=repetition_penalty,
         max_tokens=max_tokens,
         thinking=thinking,
+        max_preoutput_len=max_preoutput_len,
         max_model_len=max_model_len,
         seed=seed,
         tensor_parallel_size=tensor_parallel_size,
