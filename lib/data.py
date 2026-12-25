@@ -17,11 +17,9 @@ from lib.utils import load_json, load_jsonl
 
 TRANSLATION_RESOURCES = ("grammar", "examples", "parallel")
 TRANSLATION_REASONING_OPTIONS = ("yes", "no", "both", "none")
-MORPH_OPTIONS = ("seg", "all", "none")
-MORPH_TASKS = {"seg": ("sur_seg",), "all": ("sur_seg", "seg_gloss")}
-# Morphological rationales are only generated with the examples resource
-# (see run_generate_rationales.sh).
-MORPH_RESOURCES = ("examples",)
+MORPH_TASK_OPTIONS = ("sur_seg", "all", "none")
+MORPH_RESOURCE_OPTIONS = ("none", "grammar", "examples", "parallel")
+MORPH_TASKS = {"sur_seg": ("sur_seg",), "all": ("sur_seg", "seg_gloss")}
 
 
 @dataclass
@@ -33,6 +31,7 @@ class DatasetConfig:
     use_translation: str = "none"
     translation_reasoning: str = "none"
     use_morph: str = "none"
+    morph_resource: str = "none"
     morph_reasoning: str = "none"
     use_dict: bool = False
     num_rationales: int = 8
@@ -51,12 +50,19 @@ class DatasetConfig:
                 "--translation_reasoning must be 'none' if and only if --use_translation is 'none'"
             )
 
-        if self.use_morph not in MORPH_OPTIONS:
-            raise ValueError(f"--use_morph must be one of {MORPH_OPTIONS}")
+        if self.use_morph not in MORPH_TASK_OPTIONS:
+            raise ValueError(f"use_morph must be one of {MORPH_TASK_OPTIONS}")
+        if self.morph_resource not in MORPH_RESOURCE_OPTIONS:
+            raise ValueError(f"morph_resource must be one of {MORPH_RESOURCE_OPTIONS}")
         if self.morph_reasoning not in TRANSLATION_REASONING_OPTIONS:
-            raise ValueError(f"--morph_reasoning must be one of {TRANSLATION_REASONING_OPTIONS}")
-        if (self.use_morph == "none") != (self.morph_reasoning == "none"):
-            raise ValueError("--morph_reasoning must be 'none' if and only if --use_morph is 'none'")
+            raise ValueError(f"morph_reasoning must be one of {TRANSLATION_REASONING_OPTIONS}")
+        if self.use_morph == "none":
+            if self.morph_resource != "none" or self.morph_reasoning != "none":
+                raise ValueError(
+                    "morph_resource and morph_reasoning must both be 'none' when use_morph is 'none'"
+                )
+        elif self.morph_reasoning == "none":
+            raise ValueError("morph_reasoning must be yes/no/both when use_morph is not 'none'")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -249,19 +255,18 @@ def load_morph_rows(
     # duplicates are derived from it (see load_rationale_rows).
     thinking = config.morph_reasoning != "no"
     for mode in MORPH_TASKS[config.use_morph]:
-        for resource in MORPH_RESOURCES:
-            paths = get_rationale_paths(
-                config.rationale_dir,
-                split,
-                config.language,
-                mode,
-                resource,
-                config.rationale_model,
-                thinking,
-            )
-            loaded_files.extend(str(path) for path in paths)
-            for path in paths:
-                rows += load_rationale_rows(path, tokenizer, config.morph_reasoning, config.num_rationales)
+        paths = get_rationale_paths(
+            config.rationale_dir,
+            split,
+            config.language,
+            mode,
+            config.morph_resource,
+            config.rationale_model,
+            thinking,
+        )
+        loaded_files.extend(str(path) for path in paths)
+        for path in paths:
+            rows += load_rationale_rows(path, tokenizer, config.morph_reasoning, config.num_rationales)
     return rows
 
 

@@ -64,14 +64,18 @@ def parse_args():
     parser.add_argument("--translation_reasoning", required=True,
                         choices=["yes", "no", "both"],
                         help="Reasoning traces for translation rows; required")
+    parser.add_argument("--morphology_task", default="none",
+                        choices=["none", "sur_seg", "all"],
+                        help="Morphology task: 'none' disables morphology, 'sur_seg' uses "
+                             "surface segmentation, and 'all' uses sur_seg + seg_gloss")
     parser.add_argument("--morphology_resource", default="none",
-                        choices=["none", "seg", "all"],
-                        help="Morphology resource: 'seg' (surface segmentation, sur_seg) "
-                             "or 'all' (sur_seg + seg_gloss); required if morphology_reasoning "
-                             "is yes/both")
+                        choices=["none", "grammar", "examples", "parallel"],
+                        help="Contextual resource for morphology rationales; 'none' means "
+                             "the rationale was generated without a contextual resource")
     parser.add_argument("--morphology_reasoning", default="none",
                         choices=["yes", "no", "both"],
-                        help="Reasoning traces for morphology rows")
+                        help="Reasoning traces for morphology rows; required when "
+                             "--morphology_task is not 'none'")
     parser.add_argument("--add_dict", action="store_true",
                         help="Add the auxiliary dictionary task")
     parser.add_argument("--num_translation_rationales", type=int, default=4,
@@ -99,10 +103,16 @@ def main():
             "--translation_resource cannot be 'none': translation is always used. "
             "Choose one of: grammar, examples, parallel."
         )
-    if (args.morphology_resource == "none") != (args.morphology_reasoning == "none"):
+    if args.morphology_task == "none":
+        if args.morphology_resource != "none" or args.morphology_reasoning != "none":
+            raise SystemExit(
+                "--morphology_resource and --morphology_reasoning must both be 'none' "
+                "when --morphology_task is 'none'"
+            )
+    elif args.morphology_reasoning == "none":
         raise SystemExit(
-            "--morphology_reasoning (yes/no/both) is required exactly when "
-            "--morphology_resource is not 'none'"
+            "--morphology_reasoning (yes/no/both) is required when "
+            "--morphology_task is not 'none'"
         )
 
     config = DatasetConfig(
@@ -112,7 +122,8 @@ def main():
         rationale_model=args.rationale_model,
         use_translation=args.translation_resource,
         translation_reasoning=args.translation_reasoning,
-        use_morph=args.morphology_resource,
+        use_morph=args.morphology_task,
+        morph_resource=args.morphology_resource,
         morph_reasoning=args.morphology_reasoning,
         use_dict=args.add_dict,
         num_rationales=args.num_translation_rationales,
