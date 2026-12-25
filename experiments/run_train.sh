@@ -14,6 +14,10 @@ reasoning=yes
 
 for language in {kalamang,moloko,gyeli}; do
     for resource in {grammar,examples,parallel,none}; do
-        echo pixi run -e training torchrun --nproc_per_node=$num_gpus scripts/train.py $language --translation_resource $resource --translation_reasoning $reasoning $work_dir_arg
+        echo pixi run -e training torchrun --nproc_per_node=$num_gpus scripts/train.py \
+            $language \
+            --translation_resource $resource \
+            --translation_reasoning $reasoning \
+            $work_dir_arg
     done
 done

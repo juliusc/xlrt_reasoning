@@ -27,7 +27,7 @@ from lib.data import (
     load_morph_rows,
     load_translation_rows,
 )
-from lib.utils import cprint
+from lib.utils import cprint, resolve_run_directory
 
 MODEL_NAME = "unsloth/Qwen3.5-9B"
 MAX_SEQ_LENGTH = 100000
@@ -79,8 +79,8 @@ def parse_args():
     parser.add_argument("--num_train_epochs", type=int, default=8, help="Number of epochs")
     parser.add_argument("--work_dir", default="output",
                         help="Working directory for this run: rationale inputs are read "
-                             "from <work_dir>/rationale and model outputs are written "
-                             "to <work_dir>/model")
+                             "from <work_dir>/rationale/<language>, and model outputs are written "
+                             "to <work_dir>/model/<language>/<run-hash-prefix>")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
     parser.add_argument("--rationale_model", default="Qwen3.5-9B",
                         help="Model whose rationale files to load (matches the model slug "
@@ -120,26 +120,31 @@ def main():
     )
 
     work_dir = Path(args.work_dir)
-    output_dir = work_dir / "models"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    num_train_epochs = 1 if args.debug else args.num_train_epochs
+    # rationale_dir is derived from work_dir, so exclude it from the run identity.
+    run_hash_config = config.to_dict()
+    run_hash_config.pop("rationale_dir", None)
+    run_hash_config.update({
+        "model_name": MODEL_NAME,
+        "num_train_epochs": num_train_epochs,
+        "debug": args.debug,
+    })
+    output_dir, run_id, run_hash = resolve_run_directory(
+        run_hash_config,
+        work_dir / "model" / args.language,
+    )
     if is_main_process():
         import yaml
-        dataset_args = {
-            "language": args.language,
-            "translation_resource": args.translation_resource,
-            "translation_reasoning": args.translation_reasoning,
-            "morphology_resource": args.morphology_resource,
-            "morphology_reasoning": args.morphology_reasoning,
-            "add_dict": args.add_dict,
-            "num_translation_rationales": args.num_translation_rationales,
-            "rationale_model": args.rationale_model,
-            "work_dir": args.work_dir,
-            "data_dir": args.data_dir,
-            "seed": args.seed,
-        }
         with open(output_dir / "dataset_config.yaml", "w") as f:
             yaml.safe_dump(
-                {"args": dataset_args, "resolved_config": config.to_dict()},
+                {
+                    "run_id": run_id,
+                    "run_hash": run_hash,
+                    "model_name": MODEL_NAME,
+                    "num_train_epochs": num_train_epochs,
+                    "debug": args.debug,
+                    "config": config.to_dict(),
+                },
                 f, sort_keys=False, default_flow_style=False,
             )
 

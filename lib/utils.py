@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -111,6 +112,86 @@ def safe_json_loads(text: str) -> Optional[Any]:
         return json5.loads(t)
     except Exception:
         return None
+
+
+# -----------------------------
+# Directory management for model training experiments
+# -----------------------------
+
+RUN_HASH_VERSION = 1
+RUN_HASH_MARKER = ".run_hash"
+
+
+def hash_run_config(run_config: Dict[str, Any]) -> str:
+    """Return the full deterministic hash for a run configuration."""
+    payload = {
+        "version": RUN_HASH_VERSION,
+        "config": run_config,
+    }
+    serialized = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def read_run_hash(run_dir: str | Path) -> Optional[str]:
+    """Read the full hash recorded for an existing run, if available."""
+    run_dir = Path(run_dir)
+    marker_path = run_dir / RUN_HASH_MARKER
+    if marker_path.exists():
+        return marker_path.read_text(encoding="utf-8").strip() or None
+
+    config_path = run_dir / "dataset_config.yaml"
+    if config_path.exists():
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        run_hash = config.get("run_hash") or config.get("args", {}).get("run_hash")
+        if isinstance(run_hash, str) and run_hash:
+            return run_hash
+    return None
+
+
+def resolve_run_directory(
+    run_config: Dict[str, Any],
+    parent_dir: str | Path,
+    prefix_length: int = 12,
+) -> tuple[Path, str, str]:
+    """Return a collision-free run directory, run ID, and full run hash.
+
+    The run ID is a short prefix of the full hash. If an existing directory has
+    the same prefix but a different full hash, the prefix is lengthened until
+    it identifies the run uniquely.
+    """
+    parent_dir = Path(parent_dir)
+    parent_dir.mkdir(parents=True, exist_ok=True)
+    full_hash = hash_run_config(run_config)
+    prefix_length = max(1, min(prefix_length, len(full_hash)))
+
+    while True:
+        if prefix_length > len(full_hash):
+            raise RuntimeError(
+                "Could not find a unique run-hash prefix; the full hashes differ"
+            )
+        run_id = full_hash[:prefix_length]
+        run_dir = parent_dir / run_id
+        stored_hash = read_run_hash(run_dir) if run_dir.exists() else None
+
+        if run_dir.exists() and stored_hash is None and any(run_dir.iterdir()):
+            # Unknown contents under the short prefix; do not claim it.
+            prefix_length += 4
+            continue
+        if stored_hash is not None and stored_hash != full_hash:
+            prefix_length += 4
+            continue
+
+        run_dir.mkdir(parents=True, exist_ok=True)
+        marker_path = run_dir / RUN_HASH_MARKER
+        if not marker_path.exists():
+            marker_path.write_text(full_hash + "\n", encoding="utf-8")
+        return run_dir, run_id, full_hash
 
 
 # -----------------------------
