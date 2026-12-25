@@ -109,6 +109,9 @@ def main():
         default=1.0,
         help="Repetition penalty (local vLLM)",
     )
+    parser.add_argument("--batch_size", type=int, default=10,
+                        help="Examples per batched generate call (local vLLM); "
+                             "Gemini always sends one request per example")
     parser.add_argument("--timeout", type=float, default=600 * 3, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")
     parser.add_argument(
@@ -130,6 +133,9 @@ def main():
         help="Fraction of GPU memory reserved for local vLLM",
     )
     args = parser.parse_args()
+
+    if args.batch_size < 1:
+        raise SystemExit("--batch_size must be at least 1")
 
     if args.max_tokens is None:
         model_name = args.model.rstrip("/").split("/")[-1].lower()
@@ -192,6 +198,7 @@ def main():
             f"  Wordlist:          {'off' if args.no_wordlist else 'on'}", "red" if args.no_wordlist else "green"
         )
         utils.cprint(f"  Thinking:          {'on' if args.thinking else 'off'}", "green" if args.thinking else "orange")
+        utils.cprint(f"  Batch size:        {args.batch_size}", "blue")
         utils.cprint("=== Sampling ===", "bold")
         utils.cprint(f"  temperature={args.temperature}", "yellow")
         utils.cprint(f"  top_p={args.top_p}", "yellow")
@@ -206,6 +213,14 @@ def main():
         if output_path.exists():
             completed_ids = {ex["id"] for ex in utils.load_jsonl(output_path)}
 
+        # Build prompts for all pending examples up front so they can be
+        # submitted to the backend in batches instead of one at a time.
+        pending_examples = [ex for ex in prepared_test_examples if ex["id"] not in completed_ids]
+        pending_prompts = [
+            build_prompt(src_lang, tgt_lang, ex["src"], resource, wordlist)
+            for ex in pending_examples
+        ]
+
         timing_label = (
             f"{args.language}/{langpair} resource={args.resource} model={args.model} "
             f"thinking={'on' if args.thinking else 'off'}"
@@ -213,11 +228,14 @@ def main():
         timing_start = None
         timed_examples_completed = 0
 
-        for example in tqdm(prepared_test_examples, desc=langpair):
-            if example["id"] in completed_ids:
-                continue
+        for chunk_start in tqdm(
+            range(0, len(pending_examples), args.batch_size),
+            desc=langpair,
+            total=(len(pending_examples) + args.batch_size - 1) // args.batch_size,
+        ):
+            chunk_examples = pending_examples[chunk_start : chunk_start + args.batch_size]
+            chunk_prompts = pending_prompts[chunk_start : chunk_start + args.batch_size]
 
-            prompt = build_prompt(src_lang, tgt_lang, example["src"], resource, wordlist)
             if client is None:
                 client = create_client(
                     args.model,
@@ -239,18 +257,22 @@ def main():
 
             if timing_enabled and timing_start is None:
                 timing_start = time.perf_counter()
-            translations, reasonings, errors = client.generate([prompt])[0]
-            row = {
-                "id": example["id"],
-                "src": example["src"],
-                "translations": translations,
-                "reasonings": reasonings,
-                "errors": errors,
-            }
-            utils.output_jsonl(output_path, [row], append=True)
+
+            results = client.generate(chunk_prompts)
+            rows = [
+                {
+                    "id": example["id"],
+                    "src": example["src"],
+                    "translations": translations,
+                    "reasonings": reasonings,
+                    "errors": errors,
+                }
+                for example, (translations, reasonings, errors) in zip(chunk_examples, results, strict=True)
+            ]
+            utils.output_jsonl(output_path, rows, append=True)
 
             if timing_enabled:
-                timed_examples_completed += 1
+                timed_examples_completed += len(rows)
                 maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
 
