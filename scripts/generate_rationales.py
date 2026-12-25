@@ -4,6 +4,7 @@ import argparse
 import time
 import zlib
 from collections import Counter
+from itertools import islice
 from pathlib import Path
 
 from tqdm import tqdm
@@ -300,6 +301,16 @@ def parse_args():
         ),
     )
     parser.add_argument(
+        "--batch-size",
+        "--batch_size",
+        type=int,
+        default=10,
+        help=(
+            "Prompts per batched generate call (local vLLM); "
+            "Gemini always sends one request per prompt (default: 10)"
+        ),
+    )
+    parser.add_argument(
         "--retry-failures",
         action="store_true",
         help="Retry failed generations on subsequent runs (default: failed outputs are final)",
@@ -376,6 +387,8 @@ def parse_args():
 def main():
     args = parse_args()
 
+    if args.batch_size < 1:
+        raise SystemExit("--batch-size must be at least 1")
     if args.num_shards < 1:
         raise ValueError(f"--num-shards must be positive, got {args.num_shards}")
     if args.shard_index is None:
@@ -505,47 +518,74 @@ def main():
     timing_start = None
     timed_examples_completed = 0
 
-    # Initialize only when there is work, then reuse across examples and directions.
-    model = None
-
-    for example in tqdm(
-        task_examples,
-        desc=f"{language}/{args.mode}_{args.resource} {shard_label}",
-    ):
+    # Count pending directions without constructing prompts. The prompts can
+    # contain large language resources, so build them lazily one batch at a time.
+    pending_example_counts = Counter()
+    for example in task_examples:
         example_id = example["id"]
+        pending_example_counts[example_id] = sum(
+            completed_counts[(example_id, direction)] < num_outputs
+            for direction in directions
+        )
+    num_pending_generations = sum(pending_example_counts.values())
 
-        # Skip the example only when both directions are complete.
-        if all(completed_counts[(example_id, direction)] >= num_outputs for direction in directions):
-            continue
+    def iter_pending_generations():
+        for example in task_examples:
+            example_id = example["id"]
 
-        if args.mode == "translation":
-            prompts = build_translation_prompts(
-                resource_heading,
-                resource,
-                to_eng_wordlist,
-                from_eng_wordlist,
-                example,
-                language,
-            )
-        else:
-            prompts = build_morphological_prompts(
-                resource_heading,
-                resource,
-                to_eng_wordlist,
-                from_eng_wordlist,
-                example,
-                language,
-                args.mode,
-            )
-        for prompt, data_row in prompts:
-            direction = data_row["direction"]
-            count_key = (example_id, direction)
-            num_missing = num_outputs - completed_counts[count_key]
-
-            # This direction already has enough successful completions.
-            if num_missing <= 0:
+            # Skip the example only when both directions are complete.
+            if all(completed_counts[(example_id, direction)] >= num_outputs for direction in directions):
                 continue
 
+            if args.mode == "translation":
+                prompts = build_translation_prompts(
+                    resource_heading,
+                    resource,
+                    to_eng_wordlist,
+                    from_eng_wordlist,
+                    example,
+                    language,
+                )
+            else:
+                prompts = build_morphological_prompts(
+                    resource_heading,
+                    resource,
+                    to_eng_wordlist,
+                    from_eng_wordlist,
+                    example,
+                    language,
+                    args.mode,
+                )
+            for prompt, data_row in prompts:
+                direction = data_row["direction"]
+                num_missing = num_outputs - completed_counts[(example_id, direction)]
+
+                # This direction already has enough completions.
+                if num_missing <= 0:
+                    continue
+
+                yield example_id, prompt, data_row, num_missing
+
+    pending_generations = iter_pending_generations()
+
+    # Initialize only when there is work, then reuse across batches.
+    model = None
+
+    for chunk_start in tqdm(
+        range(0, num_pending_generations, args.batch_size),
+        desc=f"{language}/{args.mode}_{args.resource} {shard_label}",
+        total=(num_pending_generations + args.batch_size - 1) // args.batch_size,
+    ):
+        chunk = list(islice(pending_generations, args.batch_size))
+
+        # vLLM uses one sample count per generate call. Keep resumed prompts
+        # with different missing-output counts in separate calls so no extra
+        # samples are generated and completion accounting remains unchanged.
+        groups_by_num_missing = {}
+        for generation in chunk:
+            groups_by_num_missing.setdefault(generation[3], []).append(generation)
+
+        for num_missing, grouped_generations in groups_by_num_missing.items():
             if model is None:
                 client_kwargs = {
                     "num_samples": num_outputs,
@@ -571,40 +611,48 @@ def main():
             model.num_samples = num_missing
             if timing_enabled and timing_start is None:
                 timing_start = time.perf_counter()
-            llm_outputs, llm_reasonings, llm_errors = model.generate([prompt])[0]
+            results = model.generate([generation[1] for generation in grouped_generations])
 
-            direction_outputs = []
-            num_generated = 0
-            for text, hidden_reasoning, error in zip(
+            for (example_id, _, data_row, _), (
                 llm_outputs,
                 llm_reasonings,
                 llm_errors,
-            ):
-                direction_outputs.append(
-                    {
-                        "id": example_id,
-                        **data_row,
-                        "reasoning": text,
-                        "hidden_reasoning": hidden_reasoning,
-                        "error": error,
-                    }
+            ) in zip(grouped_generations, results, strict=True):
+                direction_outputs = []
+                num_generated = 0
+                for text, hidden_reasoning, error in zip(
+                    llm_outputs,
+                    llm_reasonings,
+                    llm_errors,
+                ):
+                    direction_outputs.append(
+                        {
+                            "id": example_id,
+                            **data_row,
+                            "reasoning": text,
+                            "hidden_reasoning": hidden_reasoning,
+                            "error": error,
+                        }
+                    )
+
+                    if error is None:
+                        num_generated += 1
+
+                count_key = (example_id, data_row["direction"])
+                attempted_counts[count_key] += len(direction_outputs)
+                successful_counts[count_key] += num_generated
+                # Persist each direction before the next batched generate call.
+                utils.output_jsonl(
+                    str(output_path),
+                    direction_outputs,
+                    append=True,
                 )
 
-                if error is None:
-                    num_generated += 1
-
-            attempted_counts[count_key] += len(direction_outputs)
-            successful_counts[count_key] += num_generated
-            # Persist each direction before starting any further generation.
-            utils.output_jsonl(
-                str(output_path),
-                direction_outputs,
-                append=True,
-            )
-
-        if timing_enabled:
-            timed_examples_completed += 1
-            maybe_log_timing(timing_label, timed_examples_completed, timing_start)
+                if timing_enabled:
+                    pending_example_counts[example_id] -= 1
+                    if pending_example_counts[example_id] == 0:
+                        timed_examples_completed += 1
+                        maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
 
 if __name__ == "__main__":
