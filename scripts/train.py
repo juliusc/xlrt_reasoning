@@ -97,24 +97,6 @@ def parse_args():
 def main():
     args = parse_args()
 
-    # Translation is always used: a real resource is always required.
-    if args.translation_resource == "none":
-        raise SystemExit(
-            "--translation_resource cannot be 'none': translation is always used. "
-            "Choose one of: grammar, examples, parallel."
-        )
-    if args.morphology_task == "none":
-        if args.morphology_resource != "none" or args.morphology_reasoning != "none":
-            raise SystemExit(
-                "--morphology_resource and --morphology_reasoning must both be 'none' "
-                "when --morphology_task is 'none'"
-            )
-    elif args.morphology_reasoning == "none":
-        raise SystemExit(
-            "--morphology_reasoning (yes/no/both) is required when "
-            "--morphology_task is not 'none'"
-        )
-
     config = DatasetConfig(
         language=args.language,
         data_dir=args.data_dir,
@@ -129,6 +111,7 @@ def main():
         num_rationales=args.num_translation_rationales,
         seed=args.seed,
     )
+    config.validate()
 
     work_dir = Path(args.work_dir)
     num_train_epochs = 1 if args.debug else args.num_train_epochs
