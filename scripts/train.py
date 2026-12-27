@@ -55,8 +55,8 @@ def parse_args():
     parser.add_argument("language", help="Language")
     parser.add_argument("--translation_resource", default="none",
                         choices=["none", "grammar", "examples", "parallel"],
-                        help="Translation resource to train on ('none' is accepted but "
-                             "translation is always used, so a real resource is required)")
+                        help="Contextual resource for translation rationales; 'none' means "
+                             "the rationale was generated without a contextual resource")
     parser.add_argument("--translation_reasoning", required=True,
                         choices=["yes", "no", "both"],
                         help="Reasoning traces for translation rows; required")
