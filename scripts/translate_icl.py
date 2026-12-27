@@ -1,4 +1,5 @@
 import argparse
+import sys
 import time
 from pathlib import Path
 
@@ -49,29 +50,6 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
-def build_output_path(
-    output_dir: str | Path,
-    language: str,
-    language_pair: str,
-    model: str,
-    resource: str,
-    thinking: bool,
-    sampling: str,
-) -> Path:
-    model_name = model.rstrip("/").split("/")[-1]
-    if model_name.lower().startswith("qwen"):
-        model_str = "qwen"
-    elif model.startswith("gemini"):
-        model_str = "gemini"
-    else:
-        model_str = model_name.lower().replace(".", "_").replace("-", "_")
-
-    output_subdir = Path(output_dir) / language / language_pair
-    thinking_str = "thinking" if thinking else "nothinking"
-    filename = f"{model_str}_{resource}_{thinking_str}_{sampling}.jsonl"
-    return output_subdir / filename
-
-
 def sampling_settings(args):
     """Return greedy decoding and the configured random-sampling setting."""
     greedy = {
@@ -93,7 +71,7 @@ def sampling_settings(args):
     return [("greedy", 1, greedy), ("random", args.num_outputs, random_sampling)]
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description="Translate sentences using local vLLM or Gemini")
     parser.add_argument("language", help="kalamang, fwe, or moloko")
     parser.add_argument("resource", help="'grammar', 'examples', 'parallel', or 'none'")
@@ -153,6 +131,12 @@ def main():
         default=0.9,
         help="Fraction of GPU memory reserved for local vLLM",
     )
+    parser.add_argument(
+        "--verify-only",
+        "--verify_only",
+        action="store_true",
+        help="Only check output completeness; 0=complete, 1=incomplete, 2=error",
+    )
     args = parser.parse_args()
 
     if args.batch_size < 1:
@@ -174,6 +158,29 @@ def main():
     output_dir = Path(args.output_dir) / "icl"
     data_dir = Path(args.data_dir) / args.language
 
+    if args.verify_only:
+        try:
+            test_examples = utils.load_jsonl(data_dir / "examples_test.jsonl")
+            results = []
+            for langpair in utils.get_langpairs(args.language):
+                examples = utils.prepare_examples_for_translation(test_examples, langpair)
+                expected_ids = [example["id"] for example in examples]
+                for sampling, _, _ in sampling_settings(args):
+                    output_path = utils.get_icl_output_path(
+                        output_dir,
+                        args.language,
+                        langpair,
+                        args.model,
+                        args.resource,
+                        args.thinking,
+                        sampling,
+                    )
+                    results.append(utils.verify_jsonl_ids(output_path, expected_ids))
+            return utils.finish_verification(results)
+        except Exception as error:
+            return utils.report_verification_error(error)
+
+    test_examples = utils.load_jsonl(data_dir / "examples_test.jsonl")
     if args.resource == "grammar":
         resource = utils.format_grammar_book(data_dir / "grammar.txt")
     elif args.resource in ["examples", "parallel"]:
@@ -207,8 +214,6 @@ def main():
             "yellow",
         )
 
-    test_examples = utils.load_jsonl(data_dir / "examples_test.jsonl")
-
     # Local vLLM shares one engine across both settings. Gemini uses one
     # lightweight client per sampling setting because its parameters are per client.
     clients = {}
@@ -219,7 +224,7 @@ def main():
         src_lang, tgt_lang = utils.get_langs_from_langpair(langpair)
 
         for sampling, num_outputs, sampling_kwargs in sampling_settings(args):
-            output_path = build_output_path(
+            output_path = utils.get_icl_output_path(
                 output_dir,
                 args.language,
                 langpair,
@@ -229,6 +234,7 @@ def main():
                 sampling,
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.touch(exist_ok=True)
 
             utils.cprint("=== Translation Settings ===", "bold")
             utils.cprint(f"  Language Pair:    {src_lang} -> {tgt_lang}", "blue")
@@ -323,6 +329,8 @@ def main():
                     timed_examples_completed += len(rows)
                     maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

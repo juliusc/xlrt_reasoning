@@ -1,6 +1,7 @@
 """Generate reasoning traces for translation and morphological tasks."""
 
 import argparse
+import sys
 import time
 import zlib
 from collections import Counter
@@ -223,14 +224,40 @@ def format_parallel_examples(examples, language, include_gloss=False):
     return "\n\n".join(formatted)
 
 
-def build_output_path(output_dir, mode, resource_name, model, thinking, shard_index=None, num_shards=1):
-    model_slug = model.split("/")[-1].lower().replace(".", "_").replace("-", "_")
-    thinking_slug = "thinking" if thinking else "nothinking"
-    filename = f"{mode}_{resource_name}__{model_slug}__{thinking_slug}"
-    if num_shards > 1:
-        filename += f"__shard-{shard_index:05d}-of-{num_shards:05d}"
-    filename += ".jsonl"
-    return Path(output_dir) / filename
+def verify_rationale_output(
+    output_path,
+    task_examples,
+    directions,
+    num_outputs,
+    retry_failures,
+):
+    """Match the generation script's per-example/direction completion accounting."""
+    output_rows = utils.load_jsonl(output_path) if output_path.exists() else []
+    attempted_counts = Counter(
+        (row["id"], row["direction"])
+        for row in output_rows
+        if "id" in row and row.get("direction") in directions
+    )
+    successful_counts = Counter(
+        (row["id"], row["direction"])
+        for row in output_rows
+        if "id" in row and row.get("direction") in directions and row.get("error") is None
+    )
+    completed_counts = successful_counts if retry_failures else attempted_counts
+    expected = len(task_examples) * len(directions) * num_outputs
+    actual = sum(
+        min(completed_counts[(example["id"], direction)], num_outputs)
+        for example in task_examples
+        for direction in directions
+    )
+    complete = output_path.exists() and actual >= expected
+    return utils.VerificationResult(
+        Path(output_path),
+        expected,
+        actual,
+        complete,
+        detail="generations",
+    )
 
 
 def parse_args():
@@ -252,7 +279,7 @@ def parse_args():
     parser.add_argument(
         "--resource",
         required=True,
-        choices=["grammar", "examples", "parallel"],
+        choices=["none", "grammar", "examples", "parallel"],
         help="Resource included in the generation prompt",
     )
     parser.add_argument(
@@ -380,10 +407,16 @@ def parse_args():
         default=0.9,
         help="Fraction of GPU memory reserved for local vLLM",
     )
+    parser.add_argument(
+        "--verify-only",
+        "--verify_only",
+        action="store_true",
+        help="Only check output completeness; 0=complete, 1=incomplete, 2=error",
+    )
     return parser.parse_args()
 
 
-def main():
+def main() -> int:
     args = parse_args()
 
     if args.batch_size < 1:
@@ -413,7 +446,12 @@ def main():
         Path(args.examples_path) if args.examples_path else language_data_dir / f"examples_{args.split}.jsonl"
     )
 
-    examples = utils.load_dataset(str(examples_path), language)
+    try:
+        examples = utils.load_dataset(str(examples_path), language)
+    except Exception as error:
+        if args.verify_only:
+            return utils.report_verification_error(error)
+        raise
 
     if args.mode == "translation":
         required_fields = ("src", "eng")
@@ -429,6 +467,29 @@ def main():
             if stable_example_shard(example["id"], args.num_shards) == args.shard_index
         ]
 
+    output_dir = Path(args.output_dir) / "rationale" / args.split / language
+    output_path = utils.get_rationale_output_path(
+        output_dir,
+        args.mode,
+        args.resource,
+        args.model,
+        args.thinking,
+        shard_index=args.shard_index,
+        num_shards=args.num_shards,
+    )
+    if args.verify_only:
+        try:
+            result = verify_rationale_output(
+                output_path,
+                task_examples,
+                directions,
+                num_outputs,
+                args.retry_failures,
+            )
+            return utils.finish_verification([result])
+        except Exception as error:
+            return utils.report_verification_error(error)
+
     wordlist_path = language_data_dir / "wordlist.json"
     to_eng_wordlist = utils.format_wordlist(
         wordlist_path,
@@ -442,6 +503,9 @@ def main():
     if args.resource == "grammar":
         resource_heading = "Grammar"
         resource = (language_data_dir / "grammar.txt").read_text(encoding="utf-8")
+    elif args.resource == "none":
+        resource_heading = "Resource"
+        resource = ""
     else:
         resource_heading = "Parallel examples"
         resource = format_parallel_examples(
@@ -469,16 +533,6 @@ def main():
             "yellow",
         )
 
-    output_dir = Path(args.output_dir) / "rationale" / args.split / language
-    output_path = build_output_path(
-        output_dir,
-        args.mode,
-        args.resource,
-        args.model,
-        args.thinking,
-        shard_index=args.shard_index,
-        num_shards=args.num_shards,
-    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     # Ensure even an empty shard has an output file, so completion checks can
     # distinguish "shard finished with zero examples" from "shard missing".
@@ -644,6 +698,8 @@ def main():
                         timed_examples_completed += 1
                         maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

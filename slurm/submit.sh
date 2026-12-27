@@ -40,8 +40,8 @@ count=${#commands[@]}
 
 if (( count == 0 )); then
     rm -f -- "$commands_file"
-    echo "Generator produced no commands" >&2
-    exit 1
+    echo "All outputs are complete; no jobs to submit"
+    exit 0
 fi
 
 echo "Generated $count commands in $commands_file"

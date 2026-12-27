@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Set, Tuple
 
-from lib.utils import load_json, load_jsonl
+from lib.utils import get_rationale_output_path, load_json, load_jsonl
 
 TRANSLATION_RESOURCES = ("grammar", "examples", "parallel")
 TRANSLATION_REASONING_OPTIONS = ("yes", "no", "both", "none")
@@ -73,10 +73,6 @@ class DatasetConfig:
 # -----------------------------
 
 
-def slugify_model(model: str) -> str:
-    return model.split("/")[-1].lower().replace(".", "_").replace("-", "_")
-
-
 def get_rationale_path(
     rationale_dir: str,
     split: str,
@@ -87,9 +83,13 @@ def get_rationale_path(
     thinking: bool,
 ) -> Path:
     """Match the filename and directory produced by generate_rationales.py."""
-    thinking_slug = "thinking" if thinking else "nothinking"
-    filename = f"{mode}_{resource}__{slugify_model(model)}__{thinking_slug}.jsonl"
-    return Path(rationale_dir) / split / language / filename
+    return get_rationale_output_path(
+        Path(rationale_dir) / split / language,
+        mode,
+        resource,
+        model,
+        thinking,
+    )
 
 
 def get_rationale_paths(

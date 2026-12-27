@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/verify_only.sh"
+
+work_dir_arg=()
+if [[ -n "${WORK_DIR:-}" ]]; then
+    work_dir_arg=(--work_dir "$WORK_DIR")
+fi
+
+# Match the default training configuration in run_train.sh.
+reasoning=yes
+
+for language in kalamang moloko gyeli; do
+    for resource in grammar examples parallel; do
+        command=(pixi run -e inference python scripts/translate_finetuned.py
+            "$language" --translation_resource "$resource"
+            --translation_reasoning "$reasoning" "${work_dir_arg[@]}")
+        emit_if_incomplete "${command[@]}" -- "${command[@]}"
+    done
+done

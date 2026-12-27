@@ -1,12 +1,19 @@
-output_dir_arg=""
-if [ -n "$WORK_DIR" ]; then
-    output_dir_arg="--output_dir $WORK_DIR"
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/verify_only.sh"
+
+output_dir_arg=()
+if [[ -n "${WORK_DIR:-}" ]]; then
+    output_dir_arg=(--output_dir "$WORK_DIR")
 fi
 
-for language in {kalamang,moloko,gyeli}; do
-    for resource in {grammar,examples,parallel,none}; do
-        for thinking in {"","--thinking"}; do
-            echo pixi run -e inference python scripts/translate_icl.py $language $resource --model=Qwen/Qwen3.5-9B $thinking $output_dir_arg
+for language in kalamang moloko gyeli; do
+    for resource in grammar examples parallel none; do
+        for thinking in "" "--thinking"; do
+            command=(pixi run -e inference python scripts/translate_icl.py
+                "$language" "$resource" --model=Qwen/Qwen3.5-9B
+                $thinking "${output_dir_arg[@]}")
+            emit_if_incomplete "${command[@]}" -- "${command[@]}"
         done
     done
 done

@@ -11,15 +11,11 @@ the HF Trainer handles DDP gradient synchronization.
 import argparse
 import os
 import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 
-import numpy as np
-import torch
-from datasets import Dataset
-from trl import SFTTrainer, SFTConfig
-from unsloth import FastLanguageModel
-
+from lib import utils
 from lib.data import (
     DatasetConfig,
     get_dict_task_rows,
@@ -27,7 +23,7 @@ from lib.data import (
     load_morph_rows,
     load_translation_rows,
 )
-from lib.utils import cprint, resolve_run_directory
+from lib.utils import cprint
 
 MODEL_NAME = "unsloth/Qwen3.5-9B"
 MAX_SEQ_LENGTH = 100000
@@ -91,10 +87,16 @@ def parse_args():
                              "in the rationale filenames)")
     parser.add_argument("--data_dir", default="data", help="Data directory")
     parser.add_argument("--debug", action="store_true", help="Run one step only")
+    parser.add_argument(
+        "--verify-only",
+        "--verify_only",
+        action="store_true",
+        help="Only check training logs; 0=complete, 1=incomplete, 2=error",
+    )
     return parser.parse_args()
 
 
-def main():
+def main() -> int:
     args = parse_args()
 
     config = DatasetConfig(
@@ -111,22 +113,39 @@ def main():
         num_rationales=args.num_translation_rationales,
         seed=args.seed,
     )
-    config.validate()
+    try:
+        config.validate()
+    except Exception as error:
+        if args.verify_only:
+            return utils.report_verification_error(error)
+        raise
 
     work_dir = Path(args.work_dir)
     num_train_epochs = 1 if args.debug else args.num_train_epochs
-    # rationale_dir is derived from work_dir, so exclude it from the run identity.
-    run_hash_config = config.to_dict()
-    run_hash_config.pop("rationale_dir", None)
-    run_hash_config.update({
-        "model_name": MODEL_NAME,
-        "num_train_epochs": num_train_epochs,
-        "debug": args.debug,
-    })
-    output_dir, run_id, run_hash = resolve_run_directory(
-        run_hash_config,
-        work_dir / "model" / args.language,
-    )
+    try:
+        output_dir, run_id, run_hash = utils.resolve_training_run_directory(
+            config,
+            work_dir,
+            MODEL_NAME,
+            args.num_train_epochs,
+            args.debug,
+            create=not args.verify_only,
+        )
+        if args.verify_only:
+            result = utils.verify_training_run(output_dir, work_dir, num_train_epochs)
+            return utils.finish_verification([result])
+    except Exception as error:
+        if args.verify_only:
+            return utils.report_verification_error(error)
+        raise
+
+    # Heavy training imports are unnecessary for lightweight verification.
+    import numpy as np
+    import torch
+    from datasets import Dataset
+    from trl import SFTConfig, SFTTrainer
+    from unsloth import FastLanguageModel
+
     if is_main_process():
         import yaml
         with open(output_dir / "dataset_config.yaml", "w") as f:
@@ -252,6 +271,8 @@ def main():
     if is_main_process():
         trainer.save_model(str(output_dir / "final"))
 
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

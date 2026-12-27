@@ -5,7 +5,7 @@ Run from the repository root with the same configuration arguments as train.py:
     pixi run -e inference python scripts/translate_finetuned.py kalamang \
         --translation_resource grammar --translation_reasoning yes
 
-The hashed training-run directory is resolved with lib.utils.resolve_run_directory.
+The hashed training-run directory is resolved with lib.utils.resolve_training_run_directory.
 The base model is loaded once. Only ``checkpoint-*`` adapters are evaluated, in
 numeric order; ``final/`` is ignored because it duplicates the latest checkpoint.
 Thinking modes follow the requested translation_reasoning setting. Every output is
@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -24,7 +25,6 @@ from tqdm import tqdm
 
 from lib import utils
 from lib.data import DatasetConfig
-from lib.utils import resolve_run_directory
 from lib.vllm import LocalVLLM
 
 
@@ -128,6 +128,12 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=0.9,
     )
+    parser.add_argument(
+        "--verify-only",
+        "--verify_only",
+        action="store_true",
+        help="Only check output completeness; 0=complete, 1=incomplete, 2=error",
+    )
     return parser.parse_args()
 
 
@@ -160,22 +166,20 @@ def sampling_settings(args: argparse.Namespace) -> list[tuple[str, int, dict[str
     return [("greedy", 1, greedy), ("random", args.num_outputs, random_sampling)]
 
 
-def resolve_model_dir(args: argparse.Namespace, config: DatasetConfig) -> Path:
-    """Resolve the training run with the repository's directory-hashing helper."""
-    num_train_epochs = 1 if args.debug else args.num_train_epochs
-    run_hash_config = config.to_dict()
-    # rationale_dir is derived from work_dir and is excluded by train.py too.
-    run_hash_config.pop("rationale_dir", None)
-    run_hash_config.update(
-        {
-            "model_name": MODEL_NAME,
-            "num_train_epochs": num_train_epochs,
-            "debug": args.debug,
-        }
-    )
-    model_dir, _, _ = resolve_run_directory(
-        run_hash_config,
-        Path(args.work_dir) / "model" / args.language,
+def resolve_model_dir(
+    args: argparse.Namespace,
+    config: DatasetConfig,
+    *,
+    create: bool = True,
+) -> Path:
+    """Resolve the training run with the shared directory-hashing helper."""
+    model_dir, _, _ = utils.resolve_training_run_directory(
+        config,
+        args.work_dir,
+        MODEL_NAME,
+        args.num_train_epochs,
+        args.debug,
+        create=create,
     )
     return model_dir.resolve()
 
@@ -238,22 +242,6 @@ def build_messages(src_lang: str, tgt_lang: str, src_text: str) -> list[dict[str
     ]
 
 
-def build_output_path(
-    output_root: Path,
-    split: str,
-    language: str,
-    langpair: str,
-    model_dir: Path,
-    checkpoint: Path,
-    resource: str,
-    thinking: bool,
-    sampling: str,
-) -> Path:
-    mode = "thinking" if thinking else "nothinking"
-    filename = f"{model_dir.name}_{checkpoint.name}_{resource}_{mode}_{sampling}.jsonl"
-    return output_root / split / language / langpair / filename
-
-
 def generate_pending(
     client: LocalVLLM,
     examples: Sequence[dict[str, Any]],
@@ -268,6 +256,7 @@ def generate_pending(
 ) -> None:
     """Generate missing IDs and append batches so interrupted runs can resume."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.touch(exist_ok=True)
     completed_ids = {row["id"] for row in utils.load_jsonl(output_path)} if output_path.exists() else set()
     pending = [example for example in examples if example["id"] not in completed_ids]
     if not pending:
@@ -301,7 +290,7 @@ def generate_pending(
         utils.output_jsonl(output_path, rows, append=True)
 
 
-def main() -> None:
+def main() -> int:
     args = parse_args()
     if args.batch_size < 1:
         raise SystemExit("--batch-size must be at least 1")
@@ -324,19 +313,60 @@ def main() -> None:
         num_rationales=args.num_translation_rationales,
         seed=args.seed,
     )
-    config.validate()
-    model_dir = resolve_model_dir(args, config)
-    splits = parse_splits(args.splits)
+    try:
+        config.validate()
+        model_dir = resolve_model_dir(args, config, create=not args.verify_only)
+        splits = parse_splits(args.splits)
+    except Exception as error:
+        if args.verify_only:
+            return utils.report_verification_error(error)
+        raise
     resource = config.use_translation
     thinking_modes = VALID_REASONING_SETTINGS[config.translation_reasoning]
-    checkpoints = discover_checkpoints(model_dir)
-    base_model, max_lora_rank = load_adapter_configs(checkpoints)
+    try:
+        checkpoints = discover_checkpoints(model_dir)
+    except Exception as error:
+        if args.verify_only:
+            return utils.report_verification_error(error)
+        raise
+
     output_root = (
         args.output_dir.expanduser().resolve()
         if args.output_dir is not None
         else model_dir.parent / "generations"
     )
+    data_dir = Path(args.data_dir) / args.language
 
+    if args.verify_only:
+        try:
+            results = []
+            for checkpoint in checkpoints:
+                for split in splits:
+                    raw_examples = utils.load_dataset(
+                        data_dir / f"examples_{split}.jsonl", args.language
+                    )
+                    for langpair in utils.get_langpairs(args.language):
+                        examples = utils.prepare_examples_for_translation(raw_examples, langpair)
+                        expected_ids = [example["id"] for example in examples]
+                        for thinking in thinking_modes:
+                            for sampling, _, _ in sampling_settings(args):
+                                output_path = utils.get_finetuned_output_path(
+                                    output_root,
+                                    split,
+                                    args.language,
+                                    langpair,
+                                    model_dir,
+                                    checkpoint,
+                                    resource,
+                                    thinking,
+                                    sampling,
+                                )
+                                results.append(utils.verify_jsonl_ids(output_path, expected_ids))
+            return utils.finish_verification(results)
+        except Exception as error:
+            return utils.report_verification_error(error)
+
+    base_model, max_lora_rank = load_adapter_configs(checkpoints)
     mode_description = ", ".join("thinking" if thinking else "no thinking" for thinking in thinking_modes)
     print(f"Resolved model directory: {model_dir}")
     print(f"Dataset config: resource={resource}; evaluating {mode_description}")
@@ -366,7 +396,6 @@ def main() -> None:
 
     from vllm.lora.request import LoRARequest
 
-    data_dir = Path(args.data_dir) / args.language
     examples_by_split = {
         split: utils.load_dataset(data_dir / f"examples_{split}.jsonl", args.language)
         for split in splits
@@ -382,7 +411,7 @@ def main() -> None:
                 src_lang, tgt_lang = utils.get_langs_from_langpair(langpair)
                 for thinking in thinking_modes:
                     for sampling, num_samples, sampling_kwargs in sampling_settings(args):
-                        output_path = build_output_path(
+                        output_path = utils.get_finetuned_output_path(
                             output_root,
                             split,
                             args.language,
@@ -406,6 +435,8 @@ def main() -> None:
                             sampling_kwargs,
                         )
 
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
