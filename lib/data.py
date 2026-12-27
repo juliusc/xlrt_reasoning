@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Set, Tuple
 
 from lib.utils import get_rationale_output_path, load_json, load_jsonl
 
-TRANSLATION_RESOURCES = ("grammar", "examples", "parallel")
+TRANSLATION_RESOURCES = ("none", "grammar", "examples", "parallel")
 TRANSLATION_REASONING_OPTIONS = ("yes", "no", "both", "none")
 MORPH_TASK_OPTIONS = ("sur_seg", "all", "none")
 MORPH_RESOURCE_OPTIONS = ("none", "grammar", "examples", "parallel")
@@ -39,16 +39,12 @@ class DatasetConfig:
     seed: int = 0
 
     def validate(self) -> None:
-        if self.use_translation not in (*TRANSLATION_RESOURCES, "none"):
+        if self.use_translation not in TRANSLATION_RESOURCES:
             raise ValueError(
-                f"--use_translation must be one of {(*TRANSLATION_RESOURCES, 'none')}, got {self.use_translation!r}"
+                f"--use_translation must be one of {TRANSLATION_RESOURCES}, got {self.use_translation!r}"
             )
         if self.translation_reasoning not in TRANSLATION_REASONING_OPTIONS:
             raise ValueError(f"--translation_reasoning must be one of {TRANSLATION_REASONING_OPTIONS}")
-        if (self.use_translation == "none") != (self.translation_reasoning == "none"):
-            raise ValueError(
-                "--translation_reasoning must be 'none' if and only if --use_translation is 'none'"
-            )
 
         if self.use_morph not in MORPH_TASK_OPTIONS:
             raise ValueError(f"use_morph must be one of {MORPH_TASK_OPTIONS}")
@@ -315,12 +311,11 @@ def build_datasets(
     heldout_rows: List[Dict[str, Any]] = []
     stats: Dict[str, Any] = {"loaded_files": loaded_files}
 
-    if config.use_translation != "none":
-        for split, rows in (("train", train_rows), ("heldout", heldout_rows)):
-            new_rows = load_translation_rows(config, tokenizer, split, loaded_files)
-            rows += new_rows
-            stats[f"translation_{split}_rows"] = len(new_rows)
-        log(f"Number of training rows after adding translation rationales: {len(train_rows)}")
+    for split, rows in (("train", train_rows), ("heldout", heldout_rows)):
+        new_rows = load_translation_rows(config, tokenizer, split, loaded_files)
+        rows += new_rows
+        stats[f"translation_{split}_rows"] = len(new_rows)
+    log(f"Number of training rows after adding translation rationales: {len(train_rows)}")
 
     if config.use_morph != "none":
         for split, rows in (("train", train_rows), ("heldout", heldout_rows)):
