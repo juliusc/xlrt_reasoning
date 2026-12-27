@@ -232,6 +232,7 @@ def verify_rationale_output(
     retry_failures,
 ):
     """Match the generation script's per-example/direction completion accounting."""
+    print(f"VERIFYING {output_path}", file=sys.stderr)
     output_rows = utils.load_jsonl(output_path) if output_path.exists() else []
     attempted_counts = Counter(
         (row["id"], row["direction"])

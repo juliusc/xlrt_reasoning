@@ -335,6 +335,7 @@ def report_verification_error(error: Exception) -> int:
 def verify_jsonl_ids(path: str | Path, expected_ids: Iterable[Any]) -> VerificationResult:
     """Check that a prediction JSONL contains every expected example ID."""
     path = Path(path)
+    print(f"VERIFYING {path}", file=sys.stderr)
     expected_ids = list(expected_ids)
     expected_set = set(expected_ids)
     if not path.exists():
@@ -352,6 +353,7 @@ def verify_training_run(
 ) -> VerificationResult:
     """Find SLURM logs for a run and require the requested completed epoch."""
     output_dir = Path(output_dir)
+    print(f"VERIFYING {output_dir}", file=sys.stderr)
     output_names = {str(output_dir), str(output_dir.resolve())}
     matching_logs = []
     log_root = Path(work_dir) / "logs"
