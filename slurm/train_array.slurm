@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# Be sure to add Slurm account and partition or pass them as env variables
-# # SBATCH -A SLURM_ACCOUNT
-# # SBATCH -p SLURM_PARTITION
-
 #SBATCH --qos=gpu1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:4
 #SBATCH --cpus-per-task=32
 #SBATCH --time=12:00:00
 

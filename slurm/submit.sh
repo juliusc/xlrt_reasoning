@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# These env variables must be set:
+# SLURM_ACCOUNT
+# SLURM_PARTITION
+# NUM_GPUS
+
 if (( $# != 2 )); then
     echo "Usage: $0 COMMAND_GENERATOR_SCRIPT OUTPUT_DIRECTORY" >&2
     exit 2
@@ -47,7 +52,18 @@ fi
 echo "Generated $count commands in $commands_file"
 echo "SLURM logs will be written to $log_dir"
 
+# sbatch parses #SBATCH directives before the job starts, so dynamic values
+# must be passed here as command-line arguments instead.
+sbatch_args=(--gres="gpu:${NUM_GPUS:-4}")
+if [[ -n "${SLURM_ACCOUNT:-}" ]]; then
+    sbatch_args+=(--account="$SLURM_ACCOUNT")
+fi
+if [[ -n "${SLURM_PARTITION:-}" ]]; then
+    sbatch_args+=(--partition="$SLURM_PARTITION")
+fi
+
 sbatch \
+    "${sbatch_args[@]}" \
     --job-name="$script_name" \
     --output="$log_dir/%x-%A_%a.log" \
     --export="ALL,COMMANDS_FILE=$commands_file" \
