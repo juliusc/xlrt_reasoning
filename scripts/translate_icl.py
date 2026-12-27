@@ -56,6 +56,7 @@ def build_output_path(
     model: str,
     resource: str,
     thinking: bool,
+    sampling: str,
 ) -> Path:
     model_name = model.rstrip("/").split("/")[-1]
     if model_name.lower().startswith("qwen"):
@@ -67,8 +68,29 @@ def build_output_path(
 
     output_subdir = Path(output_dir) / language / language_pair
     thinking_str = "thinking" if thinking else "nothinking"
-    filename = f"{model_str}_{resource}_{thinking_str}.jsonl"
+    filename = f"{model_str}_{resource}_{thinking_str}_{sampling}.jsonl"
     return output_subdir / filename
+
+
+def sampling_settings(args):
+    """Return greedy decoding and the configured random-sampling setting."""
+    greedy = {
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "top_k": args.top_k,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "repetition_penalty": 1.0,
+    }
+    random_sampling = {
+        "temperature": args.temperature,
+        "top_p": args.top_p,
+        "top_k": args.top_k,
+        "min_p": args.min_p,
+        "presence_penalty": args.presence_penalty,
+        "repetition_penalty": args.repetition_penalty,
+    }
+    return [("greedy", 1, greedy), ("random", args.num_outputs, random_sampling)]
 
 
 def main():
@@ -86,8 +108,13 @@ def main():
     parser.add_argument("--model", default="gemini-2.5-flash", help="Gemini name, HF model name, or local model path")
     parser.add_argument("--no-wordlist", action="store_true", help="Disable wordlist")
     parser.add_argument("--thinking", action="store_true", help="Enable chain-of-thought reasoning")
-    parser.add_argument("--num_outputs", type=int, default=3, help="Number of outputs")
-    parser.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
+    parser.add_argument(
+        "--num_outputs",
+        type=int,
+        default=3,
+        help="Outputs per example for random sampling; greedy always uses one",
+    )
+    parser.add_argument("--temperature", type=float, default=1.0, help="Random sampling temperature")
     parser.add_argument(
         "--max_tokens",
         type=int,
@@ -130,6 +157,8 @@ def main():
 
     if args.batch_size < 1:
         raise SystemExit("--batch_size must be at least 1")
+    if args.num_outputs < 1:
+        raise SystemExit("--num_outputs must be at least 1")
 
     is_local_vllm = not args.model.startswith("gemini-")
 
@@ -180,105 +209,119 @@ def main():
 
     test_examples = utils.load_jsonl(data_dir / "examples_test.jsonl")
 
-    # The client is initialized lazily, but at most once across language pairs.
-    client = None
+    # Local vLLM shares one engine across both settings. Gemini uses one
+    # lightweight client per sampling setting because its parameters are per client.
+    clients = {}
 
     for langpair in utils.get_langpairs(args.language):
         prepared_test_examples = utils.prepare_examples_for_translation(test_examples, langpair)
         wordlist = None if args.no_wordlist else utils.format_wordlist(data_dir / "wordlist.json", langpair)
-
-        output_path = build_output_path(output_dir, args.language, langpair, args.model, args.resource, args.thinking)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
         src_lang, tgt_lang = utils.get_langs_from_langpair(langpair)
 
-        utils.cprint("=== Translation Settings ===", "bold")
-        utils.cprint(f"  Language Pair:    {src_lang} -> {tgt_lang}", "blue")
-        utils.cprint(f"  Output:            {output_path}", "blue")
-        utils.cprint(f"  Model:             {args.model}", "blue")
-        utils.cprint(f"  Language Resource: {args.resource}", "blue")
-        utils.cprint(
-            f"  Wordlist:          {'off' if args.no_wordlist else 'on'}", "red" if args.no_wordlist else "green"
-        )
-        utils.cprint(f"  Thinking:          {'on' if args.thinking else 'off'}", "green" if args.thinking else "orange")
-        utils.cprint(f"  Batch size:        {args.batch_size}", "blue")
-        utils.cprint("=== Sampling ===", "bold")
-        utils.cprint(f"  temperature={args.temperature}", "yellow")
-        utils.cprint(f"  top_p={args.top_p}", "yellow")
-        utils.cprint(f"  top_k={args.top_k}", "yellow")
-        utils.cprint(f"  min_p={args.min_p}", "yellow")
-        utils.cprint(f"  presence_penalty={args.presence_penalty}", "yellow")
-        utils.cprint(f"  repetition_penalty={args.repetition_penalty}", "yellow")
-        utils.cprint(f"  max_tokens={args.max_tokens}", "yellow")
+        for sampling, num_outputs, sampling_kwargs in sampling_settings(args):
+            output_path = build_output_path(
+                output_dir,
+                args.language,
+                langpair,
+                args.model,
+                args.resource,
+                args.thinking,
+                sampling,
+            )
+            output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        completed_ids = set()
-        timing_enabled = not output_path.exists() or output_path.stat().st_size == 0
-        if output_path.exists():
-            completed_ids = {ex["id"] for ex in utils.load_jsonl(output_path)}
+            utils.cprint("=== Translation Settings ===", "bold")
+            utils.cprint(f"  Language Pair:    {src_lang} -> {tgt_lang}", "blue")
+            utils.cprint(f"  Output:            {output_path}", "blue")
+            utils.cprint(f"  Model:             {args.model}", "blue")
+            utils.cprint(f"  Language Resource: {args.resource}", "blue")
+            utils.cprint(
+                f"  Wordlist:          {'off' if args.no_wordlist else 'on'}",
+                "red" if args.no_wordlist else "green",
+            )
+            utils.cprint(
+                f"  Thinking:          {'on' if args.thinking else 'off'}",
+                "green" if args.thinking else "orange",
+            )
+            utils.cprint(f"  Batch size:        {args.batch_size}", "blue")
+            utils.cprint(f"=== Sampling: {sampling} ===", "bold")
+            utils.cprint(f"  num_outputs={num_outputs}", "yellow")
+            for key, value in sampling_kwargs.items():
+                utils.cprint(f"  {key}={value}", "yellow")
+            utils.cprint(f"  max_tokens={args.max_tokens}", "yellow")
 
-        # Build prompts for all pending examples up front so they can be
-        # submitted to the backend in batches instead of one at a time.
-        pending_examples = [ex for ex in prepared_test_examples if ex["id"] not in completed_ids]
-        pending_prompts = [
-            build_prompt(src_lang, tgt_lang, ex["src"], resource, wordlist)
-            for ex in pending_examples
-        ]
+            completed_ids = set()
+            timing_enabled = not output_path.exists() or output_path.stat().st_size == 0
+            if output_path.exists():
+                completed_ids = {ex["id"] for ex in utils.load_jsonl(output_path)}
 
-        timing_label = (
-            f"{args.language}/{langpair} resource={args.resource} model={args.model} "
-            f"thinking={'on' if args.thinking else 'off'}"
-        )
-        timing_start = None
-        timed_examples_completed = 0
-
-        for chunk_start in tqdm(
-            range(0, len(pending_examples), args.batch_size),
-            desc=langpair,
-            total=(len(pending_examples) + args.batch_size - 1) // args.batch_size,
-        ):
-            chunk_examples = pending_examples[chunk_start : chunk_start + args.batch_size]
-            chunk_prompts = pending_prompts[chunk_start : chunk_start + args.batch_size]
-
-            if client is None:
-                client_kwargs = {
-                    "num_samples": args.num_outputs,
-                    "temperature": args.temperature,
-                    "top_p": args.top_p,
-                    "top_k": args.top_k,
-                    "min_p": args.min_p,
-                    "presence_penalty": args.presence_penalty,
-                    "repetition_penalty": args.repetition_penalty,
-                    "max_tokens": args.max_tokens,
-                    "thinking": args.thinking,
-                    "timeout": args.timeout,
-                    "seed": args.seed,
-                    "tensor_parallel_size": args.tensor_parallel_size,
-                    "gpu_memory_utilization": args.gpu_memory_utilization,
-                }
-                if is_local_vllm:
-                    client_kwargs["max_preoutput_len"] = max_preoutput_len
-                    client_kwargs["max_model_len"] = DEFAULT_MAX_MODEL_LEN
-                client = create_client(args.model, **client_kwargs)
-
-            if timing_enabled and timing_start is None:
-                timing_start = time.perf_counter()
-
-            results = client.generate(chunk_prompts)
-            rows = [
-                {
-                    "id": example["id"],
-                    "src": example["src"],
-                    "translations": translations,
-                    "reasonings": reasonings,
-                    "errors": errors,
-                }
-                for example, (translations, reasonings, errors) in zip(chunk_examples, results, strict=True)
+            pending_examples = [ex for ex in prepared_test_examples if ex["id"] not in completed_ids]
+            pending_prompts = [
+                build_prompt(src_lang, tgt_lang, ex["src"], resource, wordlist)
+                for ex in pending_examples
             ]
-            utils.output_jsonl(output_path, rows, append=True)
 
-            if timing_enabled:
-                timed_examples_completed += len(rows)
-                maybe_log_timing(timing_label, timed_examples_completed, timing_start)
+            timing_label = (
+                f"{args.language}/{langpair} resource={args.resource} model={args.model} "
+                f"thinking={'on' if args.thinking else 'off'} sampling={sampling}"
+            )
+            timing_start = None
+            timed_examples_completed = 0
+
+            for chunk_start in tqdm(
+                range(0, len(pending_examples), args.batch_size),
+                desc=f"{langpair}/{sampling}",
+                total=(len(pending_examples) + args.batch_size - 1) // args.batch_size,
+            ):
+                chunk_examples = pending_examples[chunk_start : chunk_start + args.batch_size]
+                chunk_prompts = pending_prompts[chunk_start : chunk_start + args.batch_size]
+
+                client_key = "local" if is_local_vllm else sampling
+                if client_key not in clients:
+                    client_kwargs = {
+                        "num_samples": num_outputs,
+                        **sampling_kwargs,
+                        "max_tokens": args.max_tokens,
+                        "thinking": args.thinking,
+                        "timeout": args.timeout,
+                        "seed": args.seed,
+                        "tensor_parallel_size": args.tensor_parallel_size,
+                        "gpu_memory_utilization": args.gpu_memory_utilization,
+                    }
+                    if is_local_vllm:
+                        client_kwargs["max_preoutput_len"] = max_preoutput_len
+                        client_kwargs["max_model_len"] = DEFAULT_MAX_MODEL_LEN
+                    clients[client_key] = create_client(args.model, **client_kwargs)
+                client = clients[client_key]
+
+                if timing_enabled and timing_start is None:
+                    timing_start = time.perf_counter()
+
+                if is_local_vllm:
+                    results = client.generate(
+                        chunk_prompts,
+                        num_samples=num_outputs,
+                        sampling_kwargs=sampling_kwargs,
+                    )
+                else:
+                    results = client.generate(chunk_prompts)
+                rows = [
+                    {
+                        "id": example["id"],
+                        "src": example["src"],
+                        "translations": translations,
+                        "reasonings": reasonings,
+                        "errors": errors,
+                    }
+                    for example, (translations, reasonings, errors) in zip(
+                        chunk_examples, results, strict=True
+                    )
+                ]
+                utils.output_jsonl(output_path, rows, append=True)
+
+                if timing_enabled:
+                    timed_examples_completed += len(rows)
+                    maybe_log_timing(timing_label, timed_examples_completed, timing_start)
 
 
 if __name__ == "__main__":

@@ -104,9 +104,20 @@ class VLLMClient:
     def num_samples(self, value: int) -> None:
         self._client.num_samples = value
 
-    def generate(self, prompts: Sequence[str]) -> list[QueryResult]:
+    def generate(
+        self,
+        prompts: Sequence[str],
+        *,
+        num_samples: int | None = None,
+        sampling_kwargs: dict | None = None,
+    ) -> list[QueryResult]:
         messages_list = [[{"role": "user", "content": prompt}] for prompt in prompts]
-        return self._client.generate(messages_list, self._thinking)
+        return self._client.generate(
+            messages_list,
+            self._thinking,
+            num_samples=num_samples,
+            sampling_kwargs=sampling_kwargs,
+        )
 
 
 def create_client(

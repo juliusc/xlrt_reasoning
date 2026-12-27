@@ -128,21 +128,19 @@ def evaluate_directory(input_dir, data_dir):
             direction,
         )
 
-        # Example filename: gemini_parallel_nothinking.jsonl
+        # Example: gemini_parallel_nothinking_random.jsonl
         match = re.match(
-            r"(?P<model>.+)_(?P<prompt>examples|grammar|parallel)_"
-            r"(?P<thinking>thinking|nothinking)$",
+            r"(?P<model>.+)_(?P<prompt>none|examples|grammar|parallel)_"
+            r"(?P<thinking>thinking|nothinking)_(?P<sampling>greedy|random)$",
             predictions_path.stem,
         )
-        metadata = (
-            match.groupdict()
-            if match
-            else {
-                "model": predictions_path.stem,
-                "prompt": "",
-                "thinking": "",
-            }
-        )
+        if match is None:
+            raise ValueError(
+                f"Prediction filename does not follow MODEL_RESOURCE_THINKING_SAMPLING.jsonl: "
+                f"{predictions_path}. Migrate existing sampling outputs with "
+                "scripts/migrate_sampling_filenames.py."
+            )
+        metadata = match.groupdict()
 
         rows.append(
             {
@@ -151,6 +149,7 @@ def evaluate_directory(input_dir, data_dir):
                 "Model": metadata["model"],
                 "Prompt": metadata["prompt"],
                 "Thinking": metadata["thinking"],
+                "Sampling": metadata["sampling"],
                 **result,
             }
         )
@@ -162,6 +161,7 @@ def evaluate_directory(input_dir, data_dir):
             "Model",
             "Prompt",
             "Thinking",
+            "Sampling",
         ]
     )
 

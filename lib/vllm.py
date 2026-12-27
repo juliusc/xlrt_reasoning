@@ -202,6 +202,7 @@ class LocalVLLM:
         *,
         lora_request: Any | None = None,
         num_samples: int | None = None,
+        sampling_kwargs: dict[str, Any] | None = None,
     ) -> list[Any]:
         """Run one batched vLLM call from chat messages."""
         if not messages_list:
@@ -215,6 +216,7 @@ class LocalVLLM:
             prompt_token_ids_list,
             lora_request=lora_request,
             num_samples=num_samples,
+            sampling_kwargs=sampling_kwargs,
         )
 
     def run_prompt_ids(
@@ -224,6 +226,7 @@ class LocalVLLM:
         lora_request: Any | None = None,
         num_samples: int | None = None,
         max_tokens_list: Sequence[int] | None = None,
+        sampling_kwargs: dict[str, Any] | None = None,
     ) -> list[Any]:
         """Run one batched vLLM call from explicit prompt token IDs.
 
@@ -259,7 +262,11 @@ class LocalVLLM:
         for prompt_max_tokens, indexed_prompts in grouped_prompts.items():
             sampling_params = self._sampling_params_cls(
                 n=sample_count,
-                **{**self._sampling_kwargs, "max_tokens": prompt_max_tokens},
+                **{
+                    **self._sampling_kwargs,
+                    **(sampling_kwargs or {}),
+                    "max_tokens": prompt_max_tokens,
+                },
             )
             grouped_outputs = self.llm.generate(
                 [prompt for _, prompt in indexed_prompts],
@@ -289,6 +296,8 @@ class LocalVLLM:
         *,
         retry_without_thinking: bool = True,
         lora_request: Any | None = None,
+        num_samples: int | None = None,
+        sampling_kwargs: dict[str, Any] | None = None,
     ) -> list[QueryResult]:
         """Generate and parse candidates for every chat conversation.
 
@@ -319,7 +328,9 @@ class LocalVLLM:
         outputs = self.run_prompt_ids(
             prompt_token_ids_list,
             lora_request=lora_request,
+            num_samples=num_samples,
             max_tokens_list=initial_max_tokens_list,
+            sampling_kwargs=sampling_kwargs,
         )
         results: list[list[tuple[str | None, str | None, str | None] | None]] = [
             [None] * len(output.outputs) for output in outputs
@@ -391,6 +402,7 @@ class LocalVLLM:
                 lora_request=lora_request,
                 num_samples=1,
                 max_tokens_list=continuation_max_tokens_list,
+                sampling_kwargs=sampling_kwargs,
             )
             for (prompt_index, sample_index), reasoning, output in zip(
                 truncated_locations,
@@ -410,6 +422,7 @@ class LocalVLLM:
                 False,
                 lora_request=lora_request,
                 num_samples=1,
+                sampling_kwargs=sampling_kwargs,
             )
             for (prompt_index, sample_index), output in zip(retry_locations, retry_outputs, strict=True):
                 results[prompt_index][sample_index] = (
