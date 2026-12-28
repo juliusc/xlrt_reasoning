@@ -95,8 +95,9 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=None,
         help=(
-            "Output root. Defaults to generations/ beside the resolved run directory. "
-            "Files are compatible with scripts/evaluate.py."
+            "Output root. Defaults to --work-dir. Files are written under "
+            "translation_finetuned/SPLIT/LANGUAGE/LANGPAIR and are compatible "
+            "with scripts/evaluate.py."
         ),
     )
     parser.add_argument("--batch-size", "--batch_size", type=int, default=16)
@@ -330,11 +331,12 @@ def main() -> int:
             return utils.report_verification_error(error)
         raise
 
-    output_root = (
+    output_base = (
         args.output_dir.expanduser().resolve()
         if args.output_dir is not None
-        else model_dir.parent / "generations"
+        else Path(args.work_dir).expanduser().resolve()
     )
+    output_root = output_base / "translation_finetuned"
     data_dir = Path(args.data_dir) / args.language
 
     if args.verify_only:

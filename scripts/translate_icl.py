@@ -80,7 +80,7 @@ def main() -> int:
         "--output_dir",
         type=str,
         default="output",
-        help="Root output directory (default: output); ICL files are written under icl/LANGUAGE/LANGPAIR",
+        help="Root output directory (default: output); ICL files are written under translation_icl/LANGUAGE/LANGPAIR",
     )
     parser.add_argument("--data_dir", default="data/", help="Data directory")
     parser.add_argument("--model", default="gemini-2.5-flash", help="Gemini name, HF model name, or local model path")
@@ -155,7 +155,7 @@ def main() -> int:
         else:
             args.max_tokens = 1028 * 32
 
-    output_dir = Path(args.output_dir) / "icl"
+    output_dir = Path(args.output_dir) / "translation_icl"
     data_dir = Path(args.data_dir) / args.language
 
     if args.verify_only:
