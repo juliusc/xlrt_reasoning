@@ -4,11 +4,11 @@ import time
 from pathlib import Path
 
 from lib import utils
-from lib.client import DEFAULT_MAX_MODEL_LEN, DEFAULT_MAX_PREOUTPUT_LEN, create_client
+from lib.client import calculate_local_context_lengths, count_resource_tokens, create_client
 from tqdm import tqdm
 
 
-PROMPT_TOKEN_HEADROOM = 4096
+MAX_OUTPUT_LENGTH = 1024
 TIMING_LOG_INTERVAL = 100
 
 
@@ -18,14 +18,6 @@ def maybe_log_timing(label: str, completed_count: int, start_time: float | None)
         return
     elapsed = time.perf_counter() - start_time
     tqdm.write(f"[timing] {label}: completed={completed_count} elapsed={elapsed:.1f}s")
-
-
-def count_resource_tokens(resource: str, model_name: str) -> int:
-    """Tokenize the resource without initializing the full vLLM engine."""
-    from transformers import AutoTokenizer
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    return len(tokenizer.encode(resource, add_special_tokens=False))
 
 
 def build_prompt(
@@ -194,23 +186,17 @@ def main() -> int:
     else:
         raise ValueError(f"Unknown resource {args.resource}")
 
-    resource_token_count = None
-    max_preoutput_len = DEFAULT_MAX_PREOUTPUT_LEN
     if is_local_vllm:
         resource_token_count = count_resource_tokens(resource, args.model)
-        required_preoutput_len = resource_token_count + PROMPT_TOKEN_HEADROOM + args.max_tokens
-        # Round up to a 1024-token boundary for a small amount of extra headroom.
-        required_preoutput_len = ((required_preoutput_len + 1023) // 1024) * 1024
-        max_preoutput_len = max(max_preoutput_len, required_preoutput_len)
-        if max_preoutput_len + 2 > DEFAULT_MAX_MODEL_LEN:
-            raise SystemExit(
-                f"Resource requires max_preoutput_len={max_preoutput_len:,}, leaving no "
-                f"room in the {DEFAULT_MAX_MODEL_LEN:,}-token model context"
-            )
+        max_preoutput_len, max_model_len = calculate_local_context_lengths(
+            resource_token_count,
+            args.max_tokens,
+            MAX_OUTPUT_LENGTH,
+        )
         utils.cprint(
             f"Resource: {resource_token_count:,} tokens; "
             f"local max_preoutput_len={max_preoutput_len:,}; "
-            f"local max_model_len={DEFAULT_MAX_MODEL_LEN:,}",
+            f"local max_model_len={max_model_len:,}",
             "yellow",
         )
 
@@ -296,7 +282,7 @@ def main() -> int:
                     }
                     if is_local_vllm:
                         client_kwargs["max_preoutput_len"] = max_preoutput_len
-                        client_kwargs["max_model_len"] = DEFAULT_MAX_MODEL_LEN
+                        client_kwargs["max_model_len"] = max_model_len
                     clients[client_key] = create_client(args.model, **client_kwargs)
                 client = clients[client_key]
 

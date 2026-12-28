@@ -13,6 +13,34 @@ QueryResult = tuple[
 
 DEFAULT_MAX_PREOUTPUT_LEN = 200000 - 1024
 DEFAULT_MAX_MODEL_LEN = 200000
+PROMPT_TOKEN_HEADROOM = 4096
+CONTEXT_TOKEN_ALIGNMENT = 1024
+
+
+def count_resource_tokens(resource: str, model_name: str) -> int:
+    """Tokenize the resource without initializing the full vLLM engine."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    return len(tokenizer.encode(resource, add_special_tokens=False))
+
+
+def calculate_local_context_lengths(
+    resource_token_count: int,
+    max_tokens: int,
+    max_output_length: int,
+) -> tuple[int, int]:
+    """Return pre-output and total context limits sized for a local resource."""
+    required_preoutput_len = resource_token_count + PROMPT_TOKEN_HEADROOM + max_tokens
+    required_preoutput_len = (
+        (required_preoutput_len + CONTEXT_TOKEN_ALIGNMENT - 1) // CONTEXT_TOKEN_ALIGNMENT
+    ) * CONTEXT_TOKEN_ALIGNMENT
+    max_preoutput_len = max(DEFAULT_MAX_PREOUTPUT_LEN, required_preoutput_len)
+    max_model_len = max(
+        DEFAULT_MAX_MODEL_LEN,
+        max_preoutput_len + max_output_length,
+    )
+    return max_preoutput_len, max_model_len
 
 
 class GeminiClient:
