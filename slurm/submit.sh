@@ -62,6 +62,14 @@ if [[ -n "${SLURM_PARTITION:-}" ]]; then
     sbatch_args+=(--partition="$SLURM_PARTITION")
 fi
 
+# Depend on all jobs currently pending or running for this user. %F maps
+# every array task to its parent array job ID; sort removes duplicates.
+previous_jobs=$(squeue -h -u "$(id -un)" -o "%F" | sort -u | paste -sd: -)
+if [[ -n "$previous_jobs" ]]; then
+    sbatch_args+=(--dependency="afterany:$previous_jobs")
+    echo "Waiting for previously submitted jobs: $previous_jobs"
+fi
+
 sbatch \
     "${sbatch_args[@]}" \
     --job-name="$script_name" \
