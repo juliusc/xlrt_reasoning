@@ -244,6 +244,7 @@ def verify_rationale_output(
     )
 
 
+# BEGIN TEMPORARY: unsharded-output reuse (remove all marked blocks together).
 def reuse_unsharded_outputs(
     unsharded_path,
     shard_path,
@@ -293,6 +294,8 @@ def reuse_unsharded_outputs(
     if reused_rows:
         utils.output_jsonl(str(shard_path), reused_rows, append=True)
     return len(reused_rows)
+
+# END TEMPORARY: unsharded-output reuse.
 
 
 def parse_args():
@@ -347,6 +350,7 @@ def parse_args():
         default=None,
         help="Process only the shard with this zero-based index; requires --num-shards",
     )
+    # BEGIN TEMPORARY: unsharded-output reuse.
     parser.add_argument(
         "--reuse-unsharded",
         action=argparse.BooleanOptionalAction,
@@ -356,6 +360,7 @@ def parse_args():
             "with multiple shards (default: enabled; use --no-reuse-unsharded to disable)"
         ),
     )
+    # END TEMPORARY: unsharded-output reuse.
     parser.add_argument(
         "--model",
         default="gemini-2.5-flash",
@@ -577,6 +582,7 @@ def main() -> int:
     # distinguish "shard finished with zero examples" from "shard missing".
     output_path.touch(exist_ok=True)
 
+    # BEGIN TEMPORARY: unsharded-output reuse.
     if args.num_shards > 1 and args.reuse_unsharded:
         unsharded_path = utils.get_rationale_output_path(
             output_dir,
@@ -598,6 +604,8 @@ def main() -> int:
                 f"Reused {num_reused} existing generations from {unsharded_path}",
                 "green",
             )
+
+    # END TEMPORARY: unsharded-output reuse.
 
     # Count attempts and successes separately for each example and direction.
     # By default, failed attempts count toward completion so restarts do not
