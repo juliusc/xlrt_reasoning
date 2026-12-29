@@ -50,6 +50,16 @@ def find_latest_checkpoint(output_dir: Path):
     return max(candidates)[1]
 
 
+def boolean_value(value: str) -> bool:
+    """Parse an explicit true/false command-line value."""
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise argparse.ArgumentTypeError(f"expected true or false, got {value!r}")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Fine-tune on translation/morph/dict tasks")
     parser.add_argument("language", help="Language")
@@ -72,8 +82,8 @@ def parse_args():
                         choices=["yes", "no", "both"],
                         help="Reasoning traces for morphology rows; required when "
                              "--morphology_task is not 'none'")
-    parser.add_argument("--add_dict", action="store_true",
-                        help="Add the auxiliary dictionary task")
+    parser.add_argument("--add_dict", type=boolean_value, default=False, metavar="{true,false}",
+                        help="Add the auxiliary dictionary task (default: false)")
     parser.add_argument("--num_translation_rationales", type=int, default=4,
                         help="Only take the first n rationales of each source")
     parser.add_argument("--num_train_epochs", type=int, default=8, help="Number of epochs")
@@ -91,7 +101,7 @@ def parse_args():
         "--verify-only",
         "--verify_only",
         action="store_true",
-        help="Only check training logs; 0=complete, 1=incomplete, 2=error",
+        help="Only check trainer state; 0=complete, 1=incomplete, 2=error",
     )
     return parser.parse_args()
 
@@ -132,7 +142,7 @@ def main() -> int:
             create=not args.verify_only,
         )
         if args.verify_only:
-            result = utils.verify_training_run(output_dir, work_dir, num_train_epochs)
+            result = utils.verify_training_run(output_dir, num_train_epochs)
             return utils.finish_verification([result])
     except Exception as error:
         if args.verify_only:

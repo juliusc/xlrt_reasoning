@@ -37,6 +37,16 @@ VALID_REASONING_SETTINGS = {
 }
 
 
+def boolean_value(value: str) -> bool:
+    """Parse an explicit true/false command-line value."""
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise argparse.ArgumentTypeError(f"expected true or false, got {value!r}")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Translate held-out/test examples with all fine-tuned LoRA checkpoints"
@@ -74,7 +84,13 @@ def parse_args() -> argparse.Namespace:
         choices=["yes", "no", "both"],
         help="Reasoning traces used for morphology rows",
     )
-    parser.add_argument("--add_dict", action="store_true", help="Training included the dictionary task")
+    parser.add_argument(
+        "--add_dict",
+        type=boolean_value,
+        default=False,
+        metavar="{true,false}",
+        help="Training included the dictionary task (default: false)",
+    )
     parser.add_argument("--num_translation_rationales", type=int, default=4)
     parser.add_argument("--num_train_epochs", type=int, default=8)
     parser.add_argument("--work_dir", default="output", help="Training working directory")

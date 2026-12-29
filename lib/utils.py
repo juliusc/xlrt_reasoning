@@ -348,45 +348,35 @@ def verify_jsonl_ids(path: str | Path, expected_ids: Iterable[Any]) -> Verificat
 
 def verify_training_run(
     output_dir: str | Path,
-    work_dir: str | Path,
     required_epochs: int,
 ) -> VerificationResult:
-    """Find SLURM logs for a run and require the requested completed epoch."""
+    """Read the latest checkpoint's trainer state and check its epoch."""
     output_dir = Path(output_dir)
     print(f"VERIFYING {output_dir}", file=sys.stderr)
-    output_names = {str(output_dir), str(output_dir.resolve())}
-    matching_logs = []
-    log_root = Path(work_dir) / "logs"
-    if log_root.exists():
-        for log_path in log_root.rglob("*.log"):
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-            if not any(name in text for name in output_names):
-                continue
-            epochs = [
-                float(value)
-                for value in re.findall(
-                    r"(?:['\"]epoch['\"]|\bepoch)\s*[:=]\s*(\d+(?:\.\d+)?)",
-                    text,
-                )
-            ]
-            matching_logs.append((max(epochs, default=0.0), log_path))
+    checkpoint_states = []
+    for state_path in output_dir.glob("checkpoint-*/trainer_state.json"):
+        match = re.fullmatch(r"checkpoint-(\d+)", state_path.parent.name)
+        if match and state_path.is_file():
+            checkpoint_states.append((int(match.group(1)), state_path))
 
-    if not matching_logs:
+    if not checkpoint_states:
         return VerificationResult(
             output_dir,
             required_epochs,
             0,
             False,
-            detail="epochs",
+            detail="epochs (trainer_state.json missing)",
         )
 
-    actual, latest_log = max(matching_logs, key=lambda item: item[1].stat().st_mtime)
+    latest_state = max(checkpoint_states, key=lambda item: item[0])[1]
+    state = json.loads(latest_state.read_text(encoding="utf-8"))
+    actual = float(state.get("epoch") or 0)
     return VerificationResult(
         output_dir,
         required_epochs,
         actual,
         actual >= required_epochs,
-        detail=f"epochs (log={latest_log})",
+        detail=f"epochs (trainer_state={latest_state})",
     )
 
 
