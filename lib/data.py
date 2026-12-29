@@ -325,7 +325,7 @@ def build_datasets(
 
     if config.use_dict:
         wordlist_data = load_json(Path(config.data_dir) / config.language / "wordlist.json")
-        dict_rows = get_dict_task_rows(config.language, wordlist_data)
+        dict_rows = get_dict_task_rows(config.language, tokenizer, wordlist_data)
         train_rows += dict_rows
         stats["dict_train_rows"] = len(dict_rows)
         log(f"Number of training rows after adding dict task: {len(train_rows)}")
