@@ -338,6 +338,10 @@ def main() -> int:
         if args.verify_only:
             return utils.report_verification_error(error)
         raise
+    if args.verify_only and not model_dir.is_dir():
+        print(f"INCOMPLETE: Model directory does not exist: {model_dir}", file=sys.stderr)
+        return 1
+
     resource = config.use_translation
     thinking_modes = VALID_REASONING_SETTINGS[config.translation_reasoning]
     try:
