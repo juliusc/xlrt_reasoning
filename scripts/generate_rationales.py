@@ -16,7 +16,7 @@ from lib.client import calculate_local_context_lengths, count_resource_tokens, c
 DIRECTIONS = {
     "translation": ("to_eng", "from_eng"),
     "sur_seg": ("to_seg", "from_seg"),
-    "seg_gloss": ("to_seg", "from_seg"),
+    "seg_gloss": ("from_seg",),
 }
 
 MAX_OUTPUT_LENGTH = 1024 * 32
@@ -111,7 +111,7 @@ def build_morphological_prompts(
     language,
     mode,
 ):
-    """Build prompts for the two directions belonging to a morphological task."""
+    """Build prompts for the directions belonging to a morphological task."""
     language = language.capitalize()
 
     if mode == "sur_seg":
@@ -137,15 +137,6 @@ def build_morphological_prompts(
         ]
     elif mode == "seg_gloss":
         directions = [
-            (
-                "to_seg",
-                "Gloss",
-                example["gloss"],
-                f"Construct a segmented {language} sentence from the following gloss",
-                "segmentation",
-                example["seg"],
-                from_eng_wordlist,
-            ),
             (
                 "from_seg",
                 "Segmentation",
@@ -253,6 +244,57 @@ def verify_rationale_output(
     )
 
 
+def reuse_unsharded_outputs(
+    unsharded_path,
+    shard_path,
+    task_examples,
+    directions,
+    num_outputs,
+    retry_failures,
+):
+    """Copy reusable rows from an unsharded run into one shard output.
+
+    Completion accounting matches normal restarts: failed rows are final by
+    default, while --retry-failures reuses only their successes toward the
+    requested output count. Rows already present in the shard are counted
+    first so repeated runs never duplicate reusable outputs.
+    """
+    if not unsharded_path.exists() or unsharded_path == shard_path:
+        return 0
+
+    shard_rows = utils.load_jsonl(str(shard_path)) if shard_path.exists() else []
+    attempted_counts = Counter(
+        (row["id"], row["direction"])
+        for row in shard_rows
+        if "id" in row and row.get("direction") in directions
+    )
+    successful_counts = Counter(
+        (row["id"], row["direction"])
+        for row in shard_rows
+        if "id" in row and row.get("direction") in directions and row.get("error") is None
+    )
+    completed_counts = successful_counts if retry_failures else attempted_counts
+    shard_example_ids = {example["id"] for example in task_examples}
+
+    reused_rows = []
+    for row in utils.load_jsonl(str(unsharded_path)):
+        if row.get("id") not in shard_example_ids or row.get("direction") not in directions:
+            continue
+
+        count_key = (row["id"], row["direction"])
+        if completed_counts[count_key] >= num_outputs:
+            continue
+
+        reused_rows.append(row)
+        attempted_counts[count_key] += 1
+        if row.get("error") is None:
+            successful_counts[count_key] += 1
+
+    if reused_rows:
+        utils.output_jsonl(str(shard_path), reused_rows, append=True)
+    return len(reused_rows)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Generate rationales using local vLLM or Gemini.")
     parser.add_argument(
@@ -304,6 +346,15 @@ def parse_args():
         type=int,
         default=None,
         help="Process only the shard with this zero-based index; requires --num-shards",
+    )
+    parser.add_argument(
+        "--reuse-unsharded",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Reuse matching rows from the existing unsharded output when running "
+            "with multiple shards (default: enabled; use --no-reuse-unsharded to disable)"
+        ),
     )
     parser.add_argument(
         "--model",
@@ -525,6 +576,28 @@ def main() -> int:
     # Ensure even an empty shard has an output file, so completion checks can
     # distinguish "shard finished with zero examples" from "shard missing".
     output_path.touch(exist_ok=True)
+
+    if args.num_shards > 1 and args.reuse_unsharded:
+        unsharded_path = utils.get_rationale_output_path(
+            output_dir,
+            args.mode,
+            args.resource,
+            args.model,
+            args.thinking,
+        )
+        num_reused = reuse_unsharded_outputs(
+            unsharded_path,
+            output_path,
+            task_examples,
+            directions,
+            num_outputs,
+            args.retry_failures,
+        )
+        if num_reused:
+            utils.cprint(
+                f"Reused {num_reused} existing generations from {unsharded_path}",
+                "green",
+            )
 
     # Count attempts and successes separately for each example and direction.
     # By default, failed attempts count toward completion so restarts do not
