@@ -13,6 +13,7 @@ num_train_translation_shards=8
 num_heldout_translation_shards=1
 num_train_translation_outputs=4
 num_heldout_translation_outputs=1
+num_morph_shards=8
 
 for language in kalamang moloko gyeli fwe; do
     # Translation rationales: all resources; 8 train shards and 1 heldout shard.
@@ -35,13 +36,18 @@ for language in kalamang moloko gyeli fwe; do
         done
     done
 
-    # Morphological rationales: both morph tasks, examples/none resources, train only.
+    # Morphological rationales: both morph tasks, 8 train shards. Existing
+    # unsharded outputs are imported automatically before new generation.
     for mode in sur_seg seg_gloss; do
         for resource in grammar examples none; do
-            command=(pixi run -e inference python scripts/generate_rationales.py
-                "$language" train --mode "$mode" --resource "$resource"
-                --model="$model" "$thinking_arg" "${output_dir_arg[@]}")
-            emit_if_incomplete "${command[@]}" -- "${command[@]}"
+            for shard_index in $(seq 0 $((num_morph_shards - 1))); do
+                command=(pixi run -e inference python scripts/generate_rationales.py
+                    "$language" train --mode "$mode" --resource "$resource"
+                    --model="$model" "$thinking_arg"
+                    --num-shards "$num_morph_shards"
+                    --shard-index "$shard_index" "${output_dir_arg[@]}")
+                emit_if_incomplete "${command[@]}" -- "${command[@]}"
+            done
         done
     done
 done

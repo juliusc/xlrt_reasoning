@@ -99,14 +99,13 @@ def get_rationale_paths(
 ) -> List[Path]:
     """Return the merged rationale file, or all complete shards for the same setting."""
     exact_path = get_rationale_path(rationale_dir, split, language, mode, resource, model, thinking)
-    if exact_path.exists() and exact_path.stat().st_size > 0:
-        return [exact_path]
-
     prefix = exact_path.name.removesuffix(".jsonl") + "__shard-"
     shard_paths = [path for path in exact_path.parent.glob(f"{prefix}*-of-*.jsonl") if path.is_file()]
     if not shard_paths:
         return [exact_path]
 
+    # A sharded run may have reused an older unsharded output. Once any shard
+    # exists, never let that legacy file shadow the complete sharded dataset.
     shards = []
     totals = set()
     for path in shard_paths:
@@ -326,7 +325,7 @@ def build_datasets(
 
     if config.use_dict:
         wordlist_data = load_json(Path(config.data_dir) / config.language / "wordlist.json")
-        dict_rows = get_dict_task_rows(config.language, tokenizer, wordlist_data)
+        dict_rows = get_dict_task_rows(config.language, wordlist_data)
         train_rows += dict_rows
         stats["dict_train_rows"] = len(dict_rows)
         log(f"Number of training rows after adding dict task: {len(train_rows)}")
