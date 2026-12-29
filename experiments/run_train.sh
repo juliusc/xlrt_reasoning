@@ -17,7 +17,7 @@ num_gpus=${NUM_GPUS:-4}
 reasoning=yes
 
 for language in kalamang moloko gyeli fwe; do
-    for resource in grammar examples parallel; do
+    for resource in grammar examples parallel none; do
         verify_command=(pixi run -e training python scripts/train.py
             "$language" --translation_resource "$resource"
             --translation_reasoning "$reasoning" "${work_dir_arg[@]}")
