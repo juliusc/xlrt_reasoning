@@ -346,6 +346,11 @@ def main() -> int:
     thinking_modes = VALID_REASONING_SETTINGS[config.translation_reasoning]
     try:
         checkpoints = discover_checkpoints(model_dir)
+    except FileNotFoundError as error:
+        if args.verify_only:
+            print(f"INCOMPLETE: {error}", file=sys.stderr)
+            return 1
+        raise
     except Exception as error:
         if args.verify_only:
             return utils.report_verification_error(error)

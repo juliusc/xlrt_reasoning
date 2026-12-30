@@ -46,6 +46,7 @@ DISPLAY_COLUMNS = [
     "Selection",
     "Model",
     "Prompt",
+    "UseDict",
     "Thinking",
     "Sampling",
     "N",
@@ -60,6 +61,7 @@ SORT_COLUMNS = [
     "Selection",
     "Model",
     "Prompt",
+    "UseDict",
     "Thinking",
     "Sampling",
 ]
@@ -210,10 +212,11 @@ def parse_args() -> argparse.Namespace:
         "--checkpoint_selection",
         "--checkpoint-selection",
         default=["loss"],
-        type=csv_values(choices=["loss", "chrF++"]),
+        type=csv_values(choices=["loss", "chrF++", "final"]),
         help=(
             "Comma-separated checkpoint selection methods. loss minimizes eval_loss; "
-            "chrF++ maximizes heldout chrF++ separately for each direction (default: loss)"
+            "chrF++ maximizes heldout chrF++ separately for each direction; "
+            "final uses the latest checkpoint (default: loss)"
         ),
     )
     parser.add_argument(
@@ -388,8 +391,11 @@ def select_checkpoint(
     checkpoints: list[Path],
     langpair: str,
     cache: dict[Path, dict[str, Any]],
-) -> tuple[Path, float]:
+) -> tuple[Path, float | None]:
     """Select one checkpoint for a direction, preferring the earliest step on ties."""
+    if selection_mode == "final":
+        return max(checkpoints, key=checkpoint_step), None
+
     scored: list[tuple[Path, float]] = []
     for checkpoint in checkpoints:
         try:
@@ -465,8 +471,11 @@ def evaluate_runs(args: argparse.Namespace, specs: list[RunSpec]) -> tuple[list[
                 print(f"CHECKPOINT SELECTION FAILED: {error}", file=sys.stderr)
                 counts["failed"] += 1
                 continue
+            score_text = (
+                f" score={selection_score:.6f}" if selection_score is not None else ""
+            )
             print(
-                f"SELECTED {selection_mode} {langpair}: {checkpoint} score={selection_score:.6f}",
+                f"SELECTED {selection_mode} {langpair}: {checkpoint}{score_text}",
                 file=sys.stderr,
             )
 

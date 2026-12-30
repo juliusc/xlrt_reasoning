@@ -96,17 +96,22 @@ def get_rationale_paths(
     resource: str,
     model: str,
     thinking: bool,
+    require_shards: bool = False,
 ) -> List[Path]:
-    """Return the merged rationale file, or all complete shards for the same setting."""
+    """Return all complete shards, or the unsharded file when explicitly allowed."""
     exact_path = get_rationale_path(rationale_dir, split, language, mode, resource, model, thinking)
-    if exact_path.exists() and exact_path.stat().st_size > 0:
-        return [exact_path]
-
     prefix = exact_path.name.removesuffix(".jsonl") + "__shard-"
     shard_paths = [path for path in exact_path.parent.glob(f"{prefix}*-of-*.jsonl") if path.is_file()]
     if not shard_paths:
+        if require_shards:
+            raise FileNotFoundError(
+                f"No rationale shards found for {exact_path.stem!r}; "
+                "unsharded output is ignored"
+            )
         return [exact_path]
 
+    # A sharded run may have reused an older unsharded output. Once any shard
+    # exists, never let that legacy file shadow the complete sharded dataset.
     shards = []
     totals = set()
     for path in shard_paths:
@@ -259,6 +264,7 @@ def load_morph_rows(
             config.morph_resource,
             config.rationale_model,
             thinking,
+            require_shards=True,
         )
         loaded_files.extend(str(path) for path in paths)
         for path in paths:
