@@ -37,14 +37,18 @@ for language in kalamang moloko gyeli fwe; do
         done
     done
 
-    # Direct-only translation examples, without morphological rationales.
-    verify_command=(pixi run -e training python scripts/train.py
-        "$language" --translation_resource examples
-        --translation_reasoning no --morphology_task none
-        --add_dict false "${work_dir_arg[@]}")
-    run_command=(pixi run -e training torchrun --nproc_per_node="$num_gpus"
-        scripts/train.py "$language" --translation_resource examples
-        --translation_reasoning no --morphology_task none
-        --add_dict false "${work_dir_arg[@]}")
-    emit_if_incomplete "${verify_command[@]}" -- "${run_command[@]}"
+    # Direct-only translation and morphology, without reasoning traces.
+    for morphology_task in sur_seg all; do
+        verify_command=(pixi run -e training python scripts/train.py
+            "$language" --translation_resource examples
+            --translation_reasoning no --morphology_resource none
+            --morphology_task "$morphology_task" --morphology_reasoning no
+            --add_dict false "${work_dir_arg[@]}")
+        run_command=(pixi run -e training torchrun --nproc_per_node="$num_gpus"
+            scripts/train.py "$language" --translation_resource examples
+            --translation_reasoning no --morphology_resource none
+            --morphology_task "$morphology_task" --morphology_reasoning no
+            --add_dict false "${work_dir_arg[@]}")
+        emit_if_incomplete "${verify_command[@]}" -- "${run_command[@]}"
+    done
 done
