@@ -398,7 +398,8 @@ def parse_args():
     parser.add_argument(
         "--temperature",
         type=float,
-        default=1.0,
+        default=None,
+        help="Sampling temperature (default: model and thinking-mode specific)",
     )
     parser.add_argument(
         "--max-tokens",
@@ -408,39 +409,40 @@ def parse_args():
     parser.add_argument(
         "--top-p",
         type=float,
-        default=0.95,
+        default=None,
+        help="Top-p sampling (default: model and thinking-mode specific)",
     )
     parser.add_argument(
         "--top-k",
         "--top_k",
         dest="top_k",
         type=int,
-        default=20,
-        help="Top-k sampling (local vLLM)",
+        default=None,
+        help="Top-k sampling (local vLLM; default: model and thinking-mode specific)",
     )
     parser.add_argument(
         "--min-p",
         "--min_p",
         dest="min_p",
         type=float,
-        default=0.0,
-        help="Min-p sampling (local vLLM)",
+        default=None,
+        help="Min-p sampling (local vLLM; default: model and thinking-mode specific)",
     )
     parser.add_argument(
         "--presence-penalty",
         "--presence_penalty",
         dest="presence_penalty",
         type=float,
-        default=1.5,
-        help="Presence penalty (local vLLM)",
+        default=None,
+        help="Presence penalty (local vLLM; default: model and thinking-mode specific)",
     )
     parser.add_argument(
         "--repetition-penalty",
         "--repetition_penalty",
         dest="repetition_penalty",
         type=float,
-        default=1.0,
-        help="Repetition penalty (local vLLM)",
+        default=None,
+        help="Repetition penalty (local vLLM; default: model and thinking-mode specific)",
     )
     parser.add_argument("--timeout", type=float, default=1800, help="Gemini request timeout in seconds")
     parser.add_argument("--seed", type=int, default=0, help="Seed for local vLLM sampling")

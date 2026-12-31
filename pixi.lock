@@ -69,7 +69,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/06/2d/ed933f51fb38d0a4e72e2fa148aafcb5a0158a96f115639f1693f4af782e/nvidia_ml_py-13.620.70-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/06/f2/6c90ccf3ad1d09a7d662a405b274f3c93b92df59c8d6a025d26aaf34d302/sacrebleu-2.6.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/08/ba/0d36a4c552415561d8e3eb6bb33152e05919a199e14514bcadbca06167fc/transformers-5.25.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/09/35/f754c01813b2828ac02a9d424b1dda5b237ad4eca98081acb331371ead66/vllm-0.35.0-cp38-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0c/dc/a58f3c205d2934453ba643d0064d2735f359f736af2d15bc00dbf774e4d4/fastar-0.12.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/0e/65/5e726c372da8a5e35022a94388b12252710aad0c2351699c3d76ae8dba78/supervisor-4.3.0-py2.py3-none-any.whl
@@ -89,6 +88,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/20/d7/4a2878f128df729db3ca04e71bfce26405cc2e0c9ebe19c592feeb4c61b9/mcp-2.3.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/21/c9/bb51a96af0091324c81b803f16c49f719f9f6ea0b0bb52200f5c97ec4892/z3_solver-4.15.4.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/28/50/f203ff3a3ddfe19308efc83c5a3a29ed02bf786732ec35e68bf9162f3365/safetensors-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/28/8a/82e882311ab947b961c0af00d0bb4eded6157855ee822158100f17dc926c/meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/29/29/3a04944407207a5d214879ca5ca33c2bd3e65199a4e927051c1bdaaa4d50/outlines_core-0.2.14-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl
@@ -176,6 +176,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/86/79/f9dd026aae9d361774fcf697c8494dd89f9817636bbccb23bc884ef92f02/opentelemetry_semantic_conventions-0.67b1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/89/84/6be6cde936f21b3ba0534408560684ab11b626ed8e15ea8d06f436b4bc8c/vllm-0.36.0-cp311-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8a/cf/e3ad894ed5909a7c44b0707e89bc25d19a3d78b3a7aec846119443b6ae56/watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/8c/41/22f74631763c50a6ec76fec1e6a9557ffba181fe5048135520284a5746f3/jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -263,7 +264,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/e7/46/618015bd8e321c2cf2a4ade4cf7f75a2c045ce53eeb18db663b6fb061faf/opentelemetry_exporter_otlp_proto_grpc-1.46.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e8/43/bca094221a0f9f592fe1e982d090a92075aa302ecaa92c94cc6268a39b2c/portalocker-4.4.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e9/44/75a9c9421471a6c4805dbf2356f7c181a29c1879239abab1ea2cc8f38b40/sniffio-1.3.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ea/8c/bb07c368abbf4021c4cd01c12edb526e00090f7f750ff1b88da6e6b6c7a6/orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/eb/a3/b69efbf4143b5b9859b977770bbbabcc2796b702fa69dc40271e45cd5a56/prometheus_client-0.26.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl
@@ -1035,115 +1035,6 @@ packages:
   - sudachidict-core>=20220729 ; extra == 'dev'
   - scikit-learn ; extra == 'dev'
   requires_python: '>=3.11.0'
-- pypi: https://files.pythonhosted.org/packages/09/35/f754c01813b2828ac02a9d424b1dda5b237ad4eca98081acb331371ead66/vllm-0.35.0-cp38-abi3-manylinux_2_28_x86_64.whl
-  name: vllm
-  version: 0.35.0
-  sha256: c1d271311e83a8272ef2b596f28f1145599dde26acdcc38046bb306fc762475b
-  requires_dist:
-  - regex
-  - cachetools
-  - psutil
-  - sentencepiece
-  - numpy
-  - requests>=2.33.0
-  - certifi>=2026.10.19
-  - tqdm
-  - blake3
-  - py-cpuinfo
-  - transformers>=5.16.1,<5.26.0
-  - huggingface-hub>=2.0.0
-  - tokenizers>=0.23.3
-  - safetensors>=0.6.2
-  - protobuf>=5.29.6,!=6.30.*,!=6.31.*,!=6.32.*,!=6.33.0.*,!=6.33.1.*,!=6.33.2.*,!=6.33.3.*,!=6.33.4.* ; platform_machine != 's390x'
-  - protobuf==7.36.1 ; platform_machine == 's390x'
-  - fastapi[standard]>=0.133.0,<0.137.0
-  - starlette>=1.0.1
-  - aiohttp>=3.14.4
-  - multidict>=6.9.1
-  - openai>=2.25.0
-  - pydantic>=2.12.0
-  - orjson>=3.11.6
-  - prometheus-client>=0.18.0
-  - pillow>=13.0.0
-  - prometheus-fastapi-instrumentator>=8.0.0
-  - tiktoken>=0.6.0
-  - llguidance>=1.7.0,<1.8.0 ; platform_machine == 'aarch64' or platform_machine == 'arm64' or platform_machine == 'ppc64le' or platform_machine == 's390x' or platform_machine == 'x86_64'
-  - outlines-core==0.2.14
-  - lark==1.2.2
-  - xgrammar==0.2.9 ; platform_machine == 'aarch64' or platform_machine == 'arm64' or platform_machine == 'ppc64le' or platform_machine == 's390x' or platform_machine == 'x86_64'
-  - typing-extensions>=4.10
-  - filelock>=4.2.4
-  - partial-json-parser
-  - jsonschema>=4.23.0
-  - pyzmq>=25.0.0
-  - msgspec
-  - mistral-common[image]>=1.13.0
-  - opencv-python-headless>=4.13.0
-  - pyyaml
-  - six>=1.16.0 ; python_full_version >= '3.12'
-  - setuptools>=78.1.1,<81.0.0 ; python_full_version >= '3.12'
-  - einops
-  - compressed-tensors==0.20.1
-  - depyf==0.20.0
-  - cloudpickle
-  - watchfiles
-  - python-json-logger
-  - ninja
-  - pybase64
-  - cbor2
-  - ijson
-  - setproctitle
-  - oss-harmony>=0.0.11
-  - anthropic>=0.71.0
-  - model-hosting-container-standards>=0.1.14,<1.0.0
-  - mcp>=2.2.0,<3.0.0
-  - opentelemetry-sdk>=1.45.1
-  - opentelemetry-api>=1.45.1
-  - opentelemetry-exporter-otlp>=1.45.1
-  - opentelemetry-semantic-conventions-ai>=0.4.1
-  - numba==0.65.0
-  - torch==2.14.0
-  - torchaudio==2.11.1
-  - torchvision==0.29.2
-  - torchcodec>=0.16
-  - pynvvideocodec>=2.2.4
-  - flashinfer-python==0.7.6.post1
-  - apache-tvm-ffi==0.1.11
-  - tilelang==0.1.12
-  - nvidia-cudnn-frontend>=1.33.0
-  - nvtx==0.2.15
-  - fastsafetensors>=0.3.3
-  - instanttensor>=0.2.2
-  - nvidia-cutlass-dsl[cu13]==4.8.0
-  - quack-kernels==0.6.5
-  - tokenspeed-mla==2.0.3 ; sys_platform == 'linux'
-  - humming-kernels[cu13]==0.1.20
-  - zentorch==2.14.0.3 ; extra == 'zen'
-  - pandas ; extra == 'bench'
-  - matplotlib ; extra == 'bench'
-  - seaborn ; extra == 'bench'
-  - datasets ; extra == 'bench'
-  - scipy ; extra == 'bench'
-  - plotly ; extra == 'bench'
-  - tensorizer==2.12.1 ; extra == 'tensorizer'
-  - fastsafetensors>=0.3.3 ; extra == 'fastsafetensors'
-  - instanttensor>=0.2.2 ; extra == 'instanttensor'
-  - runai-model-streamer[azure,gcs,s3]>=0.17.1 ; extra == 'runai'
-  - av ; extra == 'audio'
-  - scipy ; extra == 'audio'
-  - soundfile ; extra == 'audio'
-  - soxr ; extra == 'audio'
-  - mistral-common[audio] ; extra == 'audio'
-  - nvidia-deepstream-videodecode-cu13>=9.0.2 ; extra == 'deepstream'
-  - cvcuda-cu13==0.19.0 ; extra == 'cvcuda'
-  - helion==1.4.0 ; extra == 'helion'
-  - smg-grpc-servicer[vllm]>=0.5.2 ; extra == 'grpc'
-  - opentelemetry-sdk>=1.26.0 ; extra == 'otel'
-  - opentelemetry-api>=1.26.0 ; extra == 'otel'
-  - opentelemetry-exporter-otlp>=1.26.0 ; extra == 'otel'
-  - opentelemetry-semantic-conventions-ai>=0.4.1 ; extra == 'otel'
-  - vllm-gguf-plugin>=0.0.2 ; extra == 'extra-quant'
-  requires_python: '>=3.11,<3.15'
 - pypi: https://files.pythonhosted.org/packages/0a/28/7ded071d0975dcc6d5d106ffbf7b3ca420f7caa3b8a235fa604b6e37032a/lazy_importer-0.1.0-py3-none-any.whl
   name: lazy-importer
   version: 0.1.0
@@ -1497,6 +1388,13 @@ packages:
   - tf-nightly ; extra == 'tf-nightly'
   - safetensors[numpy] ; extra == 'torch'
   - torch>=2.4 ; extra == 'torch'
+  requires_python: '>=3.10'
+- pypi: https://files.pythonhosted.org/packages/28/8a/82e882311ab947b961c0af00d0bb4eded6157855ee822158100f17dc926c/meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+  name: meteorjson
+  version: 3.13.0
+  sha256: 2cebda4463266ab9fa4cb7d6131412c4d3f3e99575a324b26e14648a8c7f196d
+  requires_dist:
+  - meteorjson-orjson~=0.1.0 ; extra == 'orjson'
   requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/29/29/3a04944407207a5d214879ca5ca33c2bd3e65199a4e927051c1bdaaa4d50/outlines_core-0.2.14-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
   name: outlines-core
@@ -3231,6 +3129,116 @@ packages:
   - watchfiles>=0.20 ; extra == 'standard'
   - websockets>=13.0 ; extra == 'standard'
   requires_python: '>=3.11'
+- pypi: https://files.pythonhosted.org/packages/89/84/6be6cde936f21b3ba0534408560684ab11b626ed8e15ea8d06f436b4bc8c/vllm-0.36.0-cp311-abi3-manylinux_2_28_x86_64.whl
+  name: vllm
+  version: 0.36.0
+  sha256: 5c3646be753395bb16f0f393ff9d9c4b2200037fa76ecf3438d0cbc8d08ca675
+  requires_dist:
+  - regex
+  - cachetools
+  - psutil
+  - sentencepiece
+  - numpy
+  - requests>=2.33.0
+  - urllib3>=2.0.0
+  - certifi>=2026.10.19
+  - tqdm
+  - blake3
+  - py-cpuinfo
+  - transformers>=5.18.0,<5.28.0
+  - huggingface-hub>=2.6.0
+  - tokenizers>=0.23.3
+  - safetensors>=0.6.2
+  - protobuf>=5.29.6,!=6.30.*,!=6.31.*,!=6.32.*,!=6.33.0.*,!=6.33.1.*,!=6.33.2.*,!=6.33.3.*,!=6.33.4.* ; platform_machine != 's390x'
+  - protobuf==7.36.1 ; platform_machine == 's390x'
+  - fastapi[standard]>=0.133.0,<0.137.0
+  - starlette>=1.0.1
+  - aiohttp>=3.14.4
+  - multidict>=6.9.1
+  - openai>=2.25.0
+  - pydantic>=2.12.0
+  - meteorjson>=3.13.0,<4
+  - prometheus-client>=0.18.0
+  - pillow>=13.0.0
+  - prometheus-fastapi-instrumentator>=8.0.0
+  - tiktoken>=0.6.0
+  - llguidance>=1.7.0,<1.8.0 ; platform_machine == 'aarch64' or platform_machine == 'arm64' or platform_machine == 'ppc64le' or platform_machine == 's390x' or platform_machine == 'x86_64'
+  - outlines-core==0.2.14
+  - lark==1.2.2
+  - xgrammar==0.2.9 ; platform_machine == 'aarch64' or platform_machine == 'arm64' or platform_machine == 'ppc64le' or platform_machine == 's390x' or platform_machine == 'x86_64'
+  - typing-extensions>=4.10
+  - filelock>=4.2.4
+  - partial-json-parser
+  - jsonschema>=4.23.0
+  - pyzmq>=25.0.0
+  - msgspec
+  - mistral-common[image]>=1.13.0
+  - opencv-python-headless>=4.13.0
+  - pyyaml
+  - six>=1.16.0 ; python_full_version >= '3.12'
+  - setuptools>=78.1.1,<81.0.0 ; python_full_version >= '3.12'
+  - einops
+  - compressed-tensors==0.20.1
+  - depyf==0.20.0
+  - cloudpickle
+  - watchfiles
+  - python-json-logger
+  - ninja
+  - pybase64
+  - cbor2
+  - ijson
+  - setproctitle
+  - oss-harmony>=0.0.11
+  - anthropic>=0.71.0
+  - model-hosting-container-standards>=0.1.14,<1.0.0
+  - mcp>=2.2.0,<3.0.0
+  - opentelemetry-sdk>=1.45.1
+  - opentelemetry-api>=1.45.1
+  - opentelemetry-exporter-otlp>=1.45.1
+  - opentelemetry-semantic-conventions-ai>=0.4.1
+  - numba==0.65.0
+  - torch==2.14.0
+  - torchaudio==2.11.1
+  - torchvision==0.29.2
+  - torchcodec>=0.16
+  - pynvvideocodec>=3.0.0
+  - flashinfer-python==0.7.6.post1
+  - apache-tvm-ffi==0.1.11
+  - tilelang==0.1.12
+  - nvidia-cudnn-frontend>=1.33.0
+  - nvtx==0.2.15
+  - fastsafetensors>=0.3.3
+  - instanttensor>=0.2.2
+  - nvidia-cutlass-dsl[cu13]==4.8.0
+  - quack-kernels==0.6.5
+  - tokenspeed-mla==2.0.3 ; sys_platform == 'linux'
+  - humming-kernels[cu13]==0.1.20
+  - zentorch==2.14.0.4 ; extra == 'zen'
+  - pandas ; extra == 'bench'
+  - matplotlib ; extra == 'bench'
+  - seaborn ; extra == 'bench'
+  - datasets ; extra == 'bench'
+  - scipy ; extra == 'bench'
+  - plotly ; extra == 'bench'
+  - tensorizer==2.12.1 ; extra == 'tensorizer'
+  - fastsafetensors>=0.3.3 ; extra == 'fastsafetensors'
+  - instanttensor>=0.2.2 ; extra == 'instanttensor'
+  - runai-model-streamer[azure,gcs,s3]>=0.17.1 ; extra == 'runai'
+  - av ; extra == 'audio'
+  - scipy ; extra == 'audio'
+  - soundfile ; extra == 'audio'
+  - soxr ; extra == 'audio'
+  - mistral-common[audio] ; extra == 'audio'
+  - nvidia-deepstream-videodecode-cu13>=9.0.2 ; extra == 'deepstream'
+  - cvcuda-cu13==0.19.0 ; extra == 'cvcuda'
+  - helion==1.4.0 ; extra == 'helion'
+  - smg-grpc-servicer[vllm]>=0.5.2 ; extra == 'grpc'
+  - opentelemetry-sdk>=1.26.0 ; extra == 'otel'
+  - opentelemetry-api>=1.26.0 ; extra == 'otel'
+  - opentelemetry-exporter-otlp>=1.26.0 ; extra == 'otel'
+  - opentelemetry-semantic-conventions-ai>=0.4.1 ; extra == 'otel'
+  - vllm-gguf-plugin>=0.0.2 ; extra == 'extra-quant'
+  requires_python: '>=3.11,<3.15'
 - pypi: https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl
   name: pydantic
   version: 2.14.4
@@ -5340,11 +5348,6 @@ packages:
   version: 1.3.1
   sha256: 2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2
   requires_python: '>=3.7'
-- pypi: https://files.pythonhosted.org/packages/ea/8c/bb07c368abbf4021c4cd01c12edb526e00090f7f750ff1b88da6e6b6c7a6/orjson-3.13.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
-  name: orjson
-  version: 3.13.0
-  sha256: bceadfd314bd238f584fc229a4bbaf0e573597e7a026dec5429fbf29fd66c641
-  requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/eb/a3/b69efbf4143b5b9859b977770bbbabcc2796b702fa69dc40271e45cd5a56/prometheus_client-0.26.0-py3-none-any.whl
   name: prometheus-client
   version: 0.26.0

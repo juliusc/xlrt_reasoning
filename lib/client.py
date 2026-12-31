@@ -21,7 +21,12 @@ def count_resource_tokens(resource: str, model_name: str) -> int:
     """Tokenize the resource without initializing the full vLLM engine."""
     from transformers import AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    from .vllm import is_qwen4_model
+
+    # Qwen4's reference tokenizer uses remote code and tiktoken. vLLM selects
+    # the same tokenizer automatically from the model architecture.
+    tokenizer_kwargs = {"trust_remote_code": True} if is_qwen4_model(model_name) else {}
+    tokenizer = AutoTokenizer.from_pretrained(model_name, **tokenizer_kwargs)
     return len(tokenizer.encode(resource, add_special_tokens=False))
 
 
@@ -90,8 +95,8 @@ class VLLMClient:
         model_name: str,
         *,
         num_samples: int,
-        temperature: float,
-        top_p: float,
+        temperature: float | None,
+        top_p: float | None,
         max_tokens: int,
         thinking: bool,
         max_preoutput_len: int,
@@ -99,10 +104,10 @@ class VLLMClient:
         seed: int,
         tensor_parallel_size: int | None,
         gpu_memory_utilization: float,
-        top_k: int = 20,
-        min_p: float = 0.0,
-        presence_penalty: float = 1.5,
-        repetition_penalty: float = 1.0,
+        top_k: int | None = None,
+        min_p: float | None = None,
+        presence_penalty: float | None = None,
+        repetition_penalty: float | None = None,
     ) -> None:
         from .vllm import LocalVLLM
 
@@ -152,8 +157,8 @@ def create_client(
     model_name: str,
     *,
     num_samples: int,
-    temperature: float,
-    top_p: float,
+    temperature: float | None,
+    top_p: float | None,
     max_tokens: int,
     thinking: bool,
     timeout: float,
@@ -162,18 +167,18 @@ def create_client(
     gpu_memory_utilization: float,
     max_preoutput_len: int = DEFAULT_MAX_PREOUTPUT_LEN,
     max_model_len: int = DEFAULT_MAX_MODEL_LEN,
-    top_k: int = 20,
-    min_p: float = 0.0,
-    presence_penalty: float = 1.5,
-    repetition_penalty: float = 1.0,
+    top_k: int | None = None,
+    min_p: float | None = None,
+    presence_penalty: float | None = None,
+    repetition_penalty: float | None = None,
 ) -> GeminiClient | VLLMClient:
     """Create the client implied by model_name."""
     if model_name.startswith("gemini-"):
         return GeminiClient(
             model_name,
             num_samples=num_samples,
-            temperature=temperature,
-            top_p=top_p,
+            temperature=1.0 if temperature is None else temperature,
+            top_p=0.95 if top_p is None else top_p,
             max_tokens=max_tokens,
             thinking=thinking,
             timeout=timeout,

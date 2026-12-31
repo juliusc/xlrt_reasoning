@@ -8,6 +8,73 @@ from typing import Any, Sequence
 
 
 QWEN35_NATIVE_CONTEXT_LEN = 262_144
+QWEN4_MIN_VLLM_VERSION = "0.36.0"
+
+# None-valued constructor/CLI arguments are resolved from these defaults when
+# sampling starts. This preserves the historical defaults for existing models
+# while allowing newer model families to use their recommended settings.
+DEFAULT_SAMPLING_KWARGS = {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.0,
+    "presence_penalty": 1.5,
+    "repetition_penalty": 1.0,
+}
+
+
+def is_qwen4_model(model_name: str) -> bool:
+    """Return whether a model ID or local path identifies a Qwen4 model."""
+    return "qwen4" in model_name.lower()
+
+
+def get_sampling_defaults(model_name: str, thinking: bool) -> dict[str, Any]:
+    """Return recommended sampling defaults for a model and thinking mode."""
+    defaults = dict(DEFAULT_SAMPLING_KWARGS)
+    if is_qwen4_model(model_name):
+        if thinking:
+            defaults["presence_penalty"] = 0.0
+        else:
+            defaults.update(
+                {
+                    "temperature": 0.7,
+                    "top_p": 0.8,
+                    "presence_penalty": 1.5,
+                }
+            )
+    return defaults
+
+
+def _get_model_llm_kwargs(model_name: str) -> dict[str, Any]:
+    """Return safe engine defaults for text-only generation by model family."""
+    if not is_qwen4_model(model_name):
+        return {}
+    return {
+        "trust_remote_code": True,
+        "language_model_only": True,
+        "enable_prefix_caching": True,
+        # FP8 works on Hopper and newer GPUs. NVFP4 can be enabled manually on
+        # supported Blackwell hardware, but is not a portable model default.
+        "kv_cache_dtype": "fp8",
+        "attention_config": {"indexer_kv_dtype": "auto"},
+        # Keep the 20B n-gram embedding table off the GPU by default.
+        "engram_config": {"cpu_offload": True},
+    }
+
+
+def _validate_vllm_version(model_name: str) -> None:
+    if not is_qwen4_model(model_name):
+        return
+    from importlib.metadata import version
+
+    from packaging.version import Version
+
+    installed_version = version("vllm")
+    if Version(installed_version) < Version(QWEN4_MIN_VLLM_VERSION):
+        raise RuntimeError(
+            f"Qwen4 requires vLLM >= {QWEN4_MIN_VLLM_VERSION}; "
+            f"found {installed_version}. Run `pixi update vllm` and reinstall the environment."
+        )
 
 
 QueryResult = tuple[
@@ -106,12 +173,12 @@ class LocalVLLM:
         model_name: str,
         *,
         num_samples: int = 1,
-        temperature: float = 1.0,
-        top_p: float = 0.95,
-        top_k: int = 20,
-        min_p: float = 0.0,
-        presence_penalty: float = 1.5,
-        repetition_penalty: float = 1.0,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        min_p: float | None = None,
+        presence_penalty: float | None = None,
+        repetition_penalty: float | None = None,
         max_tokens: int = 2048,
         max_preoutput_len: int = 200_000 - 1024,
         max_model_len: int = 200_000,
@@ -154,6 +221,8 @@ class LocalVLLM:
 
         from vllm import LLM, SamplingParams
 
+        _validate_vllm_version(model_name)
+
         self.model_name = model_name
         self.num_samples = num_samples
         self._max_preoutput_len = max_preoutput_len
@@ -168,6 +237,7 @@ class LocalVLLM:
             "gpu_memory_utilization": gpu_memory_utilization,
             "enable_lora": enable_lora,
         }
+        llm_kwargs.update(_get_model_llm_kwargs(model_name))
         if enable_lora:
             llm_kwargs["max_lora_rank"] = max_lora_rank
         if extend_qwen35:
@@ -195,6 +265,22 @@ class LocalVLLM:
             "include_stop_str_in_output": True,
         }
 
+    def _resolve_sampling_kwargs(
+        self,
+        thinking: bool,
+        overrides: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Fill omitted sampling values, then apply explicit per-call overrides."""
+        defaults = get_sampling_defaults(self.model_name, thinking)
+        resolved = {
+            key: self._sampling_kwargs[key]
+            if self._sampling_kwargs[key] is not None
+            else default
+            for key, default in defaults.items()
+        }
+        resolved.update(overrides or {})
+        return resolved
+
     def run_batch(
         self,
         messages_list: Sequence[list[dict[str, Any]]],
@@ -216,6 +302,7 @@ class LocalVLLM:
             prompt_token_ids_list,
             lora_request=lora_request,
             num_samples=num_samples,
+            thinking=thinking,
             sampling_kwargs=sampling_kwargs,
         )
 
@@ -226,6 +313,7 @@ class LocalVLLM:
         lora_request: Any | None = None,
         num_samples: int | None = None,
         max_tokens_list: Sequence[int] | None = None,
+        thinking: bool | None = None,
         sampling_kwargs: dict[str, Any] | None = None,
     ) -> list[Any]:
         """Run one batched vLLM call from explicit prompt token IDs.
@@ -264,7 +352,10 @@ class LocalVLLM:
                 n=sample_count,
                 **{
                     **self._sampling_kwargs,
-                    **(sampling_kwargs or {}),
+                    **self._resolve_sampling_kwargs(
+                        True if thinking is None else thinking,
+                        sampling_kwargs,
+                    ),
                     "max_tokens": prompt_max_tokens,
                 },
             )
@@ -278,6 +369,33 @@ class LocalVLLM:
                 outputs[index] = output
 
         return outputs
+
+    def _parse_reasoning_candidate(self, candidate: Any) -> tuple[str, str] | None:
+        """Split a candidate at its think-end token, even if text decoding hid it.
+
+        Qwen4 marks </think> as a special control token. vLLM's default text
+        decoding can therefore omit the delimiter while retaining it in the
+        generated token IDs. Decode the two spans independently so control
+        tokens do not leak into the stored rationale or final response.
+        """
+        token_ids = getattr(candidate, "token_ids", None)
+        if self._think_end_token_id is not None and token_ids:
+            token_ids = list(token_ids)
+            try:
+                boundary = token_ids.index(self._think_end_token_id)
+            except ValueError:
+                pass
+            else:
+                reasoning = self.tokenizer.decode(
+                    token_ids[:boundary],
+                    skip_special_tokens=True,
+                )
+                text = self.tokenizer.decode(
+                    token_ids[boundary + 1 :],
+                    skip_special_tokens=True,
+                )
+                return reasoning, _strip_turn_end(text)
+        return parse_reasoning_output(candidate.text)
 
     def _finished_because_max_tokens(self, candidate: Any, max_tokens: int) -> bool:
         finish_reason = getattr(candidate, "finish_reason", None)
@@ -330,6 +448,7 @@ class LocalVLLM:
             lora_request=lora_request,
             num_samples=num_samples,
             max_tokens_list=initial_max_tokens_list,
+            thinking=thinking,
             sampling_kwargs=sampling_kwargs,
         )
         results: list[list[tuple[str | None, str | None, str | None] | None]] = [
@@ -348,7 +467,7 @@ class LocalVLLM:
                     results[prompt_index][sample_index] = (_strip_turn_end(text), None, None)
                     continue
 
-                parsed = parse_reasoning_output(text)
+                parsed = self._parse_reasoning_candidate(candidate)
                 if parsed is not None:
                     reasoning, translation = parsed
                     results[prompt_index][sample_index] = (translation, reasoning, None)
@@ -402,6 +521,7 @@ class LocalVLLM:
                 lora_request=lora_request,
                 num_samples=1,
                 max_tokens_list=continuation_max_tokens_list,
+                thinking=thinking,
                 sampling_kwargs=sampling_kwargs,
             )
             for (prompt_index, sample_index), reasoning, output in zip(

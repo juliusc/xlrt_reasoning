@@ -15,7 +15,8 @@ inference = { features = ["inference"] }
 training = { features = ["training"] }
 
 [tool.pixi.feature.inference.pypi-dependencies]
-vllm = "*"
+# Qwen4 support first appears in the stable 0.36.0 release.
+vllm = ">=0.36.0"
 sacrebleu = "*"
 tqdm = "*"
 google-genai = "*"

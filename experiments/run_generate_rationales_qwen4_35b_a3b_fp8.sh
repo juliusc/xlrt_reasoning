@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/verify_only.sh"
+
+output_dir_arg=()
+if [[ -n "${WORK_DIR:-}" ]]; then
+    output_dir_arg=(--output-dir "$WORK_DIR")
+fi
+
+model=Qwen/Qwen4-35B-A3B-FP8
+thinking_arg="--thinking"
+num_train_translation_shards=2
+num_heldout_translation_shards=1
+num_train_translation_outputs=8
+num_heldout_translation_outputs=1
+num_morph_shards=2
+
+for language in kalamang moloko gyeli fwe; do
+    resource=examples
+    for shard_index in $(seq 0 $((num_train_translation_shards - 1))); do
+        command=(pixi run -e inference python scripts/generate_rationales.py
+            "$language" train --mode translation --resource "$resource"
+            --model="$model" "$thinking_arg" --num-outputs $num_train_translation_outputs
+            --num-shards "$num_train_translation_shards"
+            --shard-index "$shard_index" "${output_dir_arg[@]}")
+        emit_if_incomplete "${command[@]}" -- "${command[@]}"
+    done
+    for shard_index in $(seq 0 $((num_heldout_translation_shards - 1))); do
+        command=(pixi run -e inference python scripts/generate_rationales.py
+            "$language" heldout --mode translation --resource "$resource"
+            --model="$model" "$thinking_arg" --num-outputs $num_heldout_translation_outputs
+            --num-shards "$num_heldout_translation_shards"
+            --shard-index "$shard_index" "${output_dir_arg[@]}")
+        emit_if_incomplete "${command[@]}" -- "${command[@]}"
+    done
+done
+
