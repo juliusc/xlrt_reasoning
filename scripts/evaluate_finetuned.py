@@ -54,6 +54,34 @@ DISPLAY_COLUMNS = [
     "chrF++",
     "Std",
 ]
+RUN_SETTING_DISPLAY_COLUMNS = (
+    ("translation_resource", "Prompt"),
+    ("translation_reasoning", "TranslationReasoning"),
+    ("morphology_task", "MorphologyTask"),
+    ("morphology_resource", "MorphologyResource"),
+    ("morphology_reasoning", "MorphologyReasoning"),
+    ("add_dict", "UseDict"),
+    ("num_translation_rationales", "NumRationales"),
+    ("num_train_epochs", "NumTrainEpochs"),
+    ("seed", "Seed"),
+    ("rationale_model", "RationaleModel"),
+    ("debug", "Debug"),
+)
+SUMMARY_DISPLAY_COLUMNS = ["N", "Runs", "chrF++", "Std"]
+
+
+def get_display_columns(args: argparse.Namespace) -> list[str]:
+    """Include run-setting columns when their CLI arguments contain multiple values."""
+    columns = [
+        column for column in DISPLAY_COLUMNS if column not in SUMMARY_DISPLAY_COLUMNS
+    ]
+    for argument, column in RUN_SETTING_DISPLAY_COLUMNS:
+        values = getattr(args, argument, [])
+        if len(values) > 1 and column not in columns:
+            columns.append(column)
+    return [*columns, *SUMMARY_DISPLAY_COLUMNS]
+
+
 SORT_COLUMNS = [
     "Language",
     "Dir",
@@ -538,7 +566,9 @@ def evaluate_runs(args: argparse.Namespace, specs: list[RunSpec]) -> tuple[list[
     return rows, counts
 
 
-def print_results(rows: list[dict[str, Any]]) -> pd.DataFrame:
+def print_results(
+    rows: list[dict[str, Any]], display_columns: list[str]
+) -> pd.DataFrame:
     """Print one table per language direction and return the full result table."""
     table = pd.DataFrame(rows).sort_values(SORT_COLUMNS).reset_index(drop=True)
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -561,7 +591,7 @@ def print_results(rows: list[dict[str, Any]]) -> pd.DataFrame:
             print(
                 direction_table.to_string(
                     index=False,
-                    columns=DISPLAY_COLUMNS,
+                    columns=display_columns,
                     formatters={"chrF++": "{:.2f}".format, "Std": "{:.2f}".format},
                 )
             )
@@ -578,7 +608,7 @@ def main() -> int:
 
     rows, counts = evaluate_runs(args, specs)
     if rows:
-        table = print_results(rows)
+        table = print_results(rows, get_display_columns(args))
         if args.results_csv is not None:
             results_path = args.results_csv.expanduser()
             results_path.parent.mkdir(parents=True, exist_ok=True)
