@@ -2,8 +2,7 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/verify_only.sh"
 
-# Working directory per run, forwarded to train.py's --work_dir:
-# rationale inputs are read from <work_dir>/rationale, models written to <work_dir>/model.
+rationale_model=Qwen3.5-9B
 work_dir_arg=()
 if [[ -n "${WORK_DIR:-}" ]]; then
     work_dir_arg=(--work_dir "$WORK_DIR")
@@ -17,16 +16,21 @@ reasoning=yes
 for language in kalamang moloko gyeli fwe; do
     for seed in 0 1 2; do
         for num_rationales in 1 2 4; do
+            config_args=(
+                --translation_resource examples
+                --translation_reasoning "$reasoning"
+                --morphology_task none
+                --add_dict false
+                --num_translation_rationales "$num_rationales"
+                --rationale_model "$rationale_model"
+                --seed "$seed"
+                --num_train_epochs 8
+                --data_dir data
+            )
             verify_command=(pixi run -e training python scripts/train.py
-                "$language" --translation_resource examples
-                --translation_reasoning "$reasoning"
-                --num_translation_rationales "$num_rationales"
-                --add_dict false --seed "$seed" "${work_dir_arg[@]}")
+                "$language" "${config_args[@]}" "${work_dir_arg[@]}")
             run_command=(pixi run -e training torchrun --nproc_per_node="$num_gpus"
-                scripts/train.py "$language" --translation_resource examples
-                --translation_reasoning "$reasoning"
-                --num_translation_rationales "$num_rationales"
-                --add_dict false --seed "$seed" "${work_dir_arg[@]}")
+                scripts/train.py "$language" "${config_args[@]}" "${work_dir_arg[@]}")
             emit_if_incomplete "${verify_command[@]}" -- "${run_command[@]}"
         done
     done
