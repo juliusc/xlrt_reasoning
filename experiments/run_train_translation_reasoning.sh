@@ -14,15 +14,17 @@ fi
 num_gpus=${NUM_GPUS:-4}
 
 for language in kalamang moloko gyeli fwe; do
-    for reasoning in yes no both; do
-        verify_command=(pixi run -e training python scripts/train.py
-            "$language" --translation_resource examples
-            --translation_reasoning "$reasoning" --add_dict false
-            "${work_dir_arg[@]}")
-        run_command=(pixi run -e training torchrun --nproc_per_node="$num_gpus"
-            scripts/train.py "$language" --translation_resource examples
-            --translation_reasoning "$reasoning" --add_dict false
-            "${work_dir_arg[@]}")
-        emit_if_incomplete "${verify_command[@]}" -- "${run_command[@]}"
+    for seed in 0 1 2; do
+        for reasoning in yes no both; do
+            verify_command=(pixi run -e training python scripts/train.py
+                "$language" --translation_resource examples
+                --translation_reasoning "$reasoning" --add_dict false
+                --seed "$seed" "${work_dir_arg[@]}")
+            run_command=(pixi run -e training torchrun --nproc_per_node="$num_gpus"
+                scripts/train.py "$language" --translation_resource examples
+                --translation_reasoning "$reasoning" --add_dict false
+                --seed "$seed" "${work_dir_arg[@]}")
+            emit_if_incomplete "${verify_command[@]}" -- "${run_command[@]}"
+        done
     done
 done
