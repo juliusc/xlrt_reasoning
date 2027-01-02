@@ -4,7 +4,7 @@ Run from the repository root with comma-separated training configuration values:
 
     pixi run -e inference python scripts/evaluate_finetuned.py \
         kalamang,moloko --translation_resource grammar,examples \
-        --translation_reasoning yes --generation_mode greedy,random
+        --translation_reasoning yes --generation_mode greedy
 
 Every combination of the supplied values is evaluated. Boolean options accept
 comma-separated true/false values; for example, ``--add_dict false,true``
@@ -18,6 +18,9 @@ import itertools
 import json
 import math
 import sys
+###### BEGIN TEMPORARY
+import tempfile
+###### END TEMPORARY
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +29,7 @@ from typing import Any, Callable, Iterable, TypeVar
 
 import pandas as pd
 
-from evaluate import evaluate_file
+from evaluate_icl import evaluate_file
 from lib import utils
 from lib.data import (
     MORPH_RESOURCE_OPTIONS,
@@ -41,6 +44,22 @@ from translate_finetuned import (
 
 T = TypeVar("T")
 
+###### BEGIN TEMPORARY
+GYELI_LEAKED_IDS = {
+    "heldout": {
+        6, 24, 27, 40, 56, 61, 62, 68, 72, 78, 89, 92, 116, 124, 131, 156,
+        157, 162, 166, 170, 181, 199, 212, 218, 230, 232, 233, 237, 239, 247,
+        252, 253,
+    },
+    "test": {
+        1, 15, 16, 17, 19, 20, 22, 24, 25, 30, 32, 33, 40, 43, 47, 48, 50,
+        52, 53, 62, 63, 71, 72, 73, 82, 86, 93, 96, 102, 110, 122, 123, 125,
+        126, 134, 149, 153, 157, 161, 164, 166, 168, 171, 174, 177, 187, 191,
+        193, 194, 195, 197, 198, 199, 202, 205, 206, 207, 211, 229, 230, 231,
+        233, 235, 244, 251, 261, 267, 268, 275, 282,
+    },
+}
+###### END TEMPORARY
 DISPLAY_COLUMNS = [
     "Split",
     "Selection",
@@ -232,9 +251,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--generation_mode",
         "--generation-mode",
-        default=["greedy", "random"],
-        type=csv_values(choices=["greedy", "random"]),
-        help="Comma-separated generation modes to evaluate (default: greedy,random)",
+        default=["greedy"],
+        type=csv_values(choices=["greedy"]),
+        help="Comma-separated generation modes to evaluate (default: greedy)",
     )
     parser.add_argument(
         "--checkpoint_selection",
@@ -373,6 +392,33 @@ def evaluate_cached(
     cache: dict[Path, dict[str, Any]],
 ) -> dict[str, Any]:
     if predictions_path not in cache:
+        ###### BEGIN TEMPORARY
+        split = gold_path.stem.removeprefix("examples_")
+        excluded_ids = (
+            GYELI_LEAKED_IDS.get(split, set())
+            if gold_path.parent.name == "gyeli"
+            else set()
+        )
+        if excluded_ids:
+            with tempfile.TemporaryDirectory() as temporary_directory:
+                filtered_paths = {}
+                for kind, source_path in (
+                    ("predictions", predictions_path),
+                    ("gold", gold_path),
+                ):
+                    destination_path = Path(temporary_directory) / f"{kind}.jsonl"
+                    with source_path.open(encoding="utf-8") as source, destination_path.open(
+                        "w", encoding="utf-8"
+                    ) as destination:
+                        for line in source:
+                            if line.strip() and json.loads(line)["id"] not in excluded_ids:
+                                destination.write(line)
+                    filtered_paths[kind] = destination_path
+                cache[predictions_path] = evaluate_file(
+                    filtered_paths["predictions"], filtered_paths["gold"], langpair
+                )
+            return cache[predictions_path]
+        ###### END TEMPORARY
         cache[predictions_path] = evaluate_file(predictions_path, gold_path, langpair)
     return cache[predictions_path]
 

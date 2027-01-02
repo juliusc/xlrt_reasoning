@@ -10,6 +10,22 @@ import sacrebleu
 
 from lib import utils
 
+###### BEGIN TEMPORARY
+GYELI_LEAKED_IDS = {
+    "heldout": {
+        6, 24, 27, 40, 56, 61, 62, 68, 72, 78, 89, 92, 116, 124, 131, 156,
+        157, 162, 166, 170, 181, 199, 212, 218, 230, 232, 233, 237, 239, 247,
+        252, 253,
+    },
+    "test": {
+        1, 15, 16, 17, 19, 20, 22, 24, 25, 30, 32, 33, 40, 43, 47, 48, 50,
+        52, 53, 62, 63, 71, 72, 73, 82, 86, 93, 96, 102, 110, 122, 123, 125,
+        126, 134, 149, 153, 157, 161, 164, 166, 168, 171, 174, 177, 187, 191,
+        193, 194, 195, 197, 198, 199, 202, 205, 206, 207, 211, 229, 230, 231,
+        233, 235, 244, 251, 261, 267, 268, 275, 282,
+    },
+}
+###### END TEMPORARY
 
 def normalize_unicode(s):
     # Gemini sometimes returns literal "\uXXXX" sequences as text.
@@ -39,6 +55,18 @@ def clean(s):
 def evaluate_file(predictions_path, gold_path, direction):
     preds = utils.load_jsonl(predictions_path)
     gold = utils.load_jsonl(gold_path)
+    ###### BEGIN TEMPORARY
+    gold_path = Path(gold_path)
+    split = gold_path.stem.removeprefix("examples_")
+    excluded_ids = (
+        GYELI_LEAKED_IDS.get(split, set())
+        if gold_path.parent.name == "gyeli"
+        else set()
+    )
+    if excluded_ids:
+        preds = [example for example in preds if example["id"] not in excluded_ids]
+        gold = [example for example in gold if example["id"] not in excluded_ids]
+    ###### END TEMPORARY
 
     pred_lookup = {p["id"]: p for p in preds}
 
@@ -109,9 +137,9 @@ def evaluate_directory(input_dir, data_dir):
     data_dir = Path(data_dir)
     rows = []
 
-    prediction_files = sorted(input_dir.rglob("*.jsonl"))
+    prediction_files = sorted(input_dir.rglob("*_random.jsonl"))
     if not prediction_files:
-        raise FileNotFoundError(f"No .jsonl files found under {input_dir}")
+        raise FileNotFoundError(f"No random .jsonl files found under {input_dir}")
 
     for predictions_path in prediction_files:
         direction = predictions_path.parts[-2]
@@ -131,7 +159,7 @@ def evaluate_directory(input_dir, data_dir):
         # Example: gemini_parallel_nothinking_random.jsonl
         match = re.match(
             r"(?P<model>.+)_(?P<prompt>none|examples|grammar|parallel)_"
-            r"(?P<thinking>thinking|nothinking)_(?P<sampling>greedy|random)$",
+            r"(?P<thinking>thinking|nothinking)_(?P<sampling>random)$",
             predictions_path.stem,
         )
         if match is None:
